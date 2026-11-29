@@ -24,7 +24,7 @@ $pageScripts = ['chart.umd.min.js', 'researcher-dashboard.js']; //
 // ---------------------------------------------------------------------------
 
 // The six cancer types in the one order every chart and legend uses.
-// TODO: are there more types in the database? If so, add them here and to the legend in the gene chart.
+// The 6 cancer type used my the model and the seed data (TCGA)
 $cancerTypes = ['Breast','Colorectal','Melanoma','Glioma','Thyroid','Kidney'];
 
 // The five prediction statuses in workflow order: value stored in

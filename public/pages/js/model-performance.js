@@ -10,7 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const data = JSON.parse(dataBlock.textContent);
 
     //if chart.js didnt load stop. THe tables on the page still show every number.
-    if(typeof Chart === 'undefined')
+    if(typeof Chart === 'undefined'){
         console.error('Chart.js did not load');
     return;
 }
@@ -22,11 +22,19 @@ Chart.defaults.color = getComputedStyle(document.documentElement)
 //colors for the 3 metrics and 2 models (checked for colour-blind safety)
 const BLUE = '#0B7FA8', PURPLE = '#6C4BB4', ORANGE = '#C0601A';
 
-    // A cancer type's colour, read from its CSS variable (e.g. --cancer-glioma)
+
+    // Same hex values as the --cancer-* colours in app.css; change both together.
+const cancerColours = {
+    breast: '#2A78D6',
+    colorectal: '#eb6834',
+    melanoma: '#1baf7a',
+    glioma: '#eda100',
+    thyroid: '#e87ba4',
+    kidney: '#008300'
+    };
+
     function colourFor(type) {
-        const colour = getComputedStyle(document.documentElement)
-            .getPropertyValue('--cancer-' + type.toLowerCase()).trim();
-        return colour || '#9AA5B1';   // grey if the variable is missing
+        return cancerColours[type.toLowerCase()] || '#9AA5B1';
     }
 
     // Empty a chart slot, give it a height, and put a fresh <canvas> inside
@@ -97,7 +105,37 @@ const BLUE = '#0B7FA8', PURPLE = '#6C4BB4', ORANGE = '#C0601A';
             }
         });
     }
-
+    // ---------- Chart D: cancer-type mix in each fold (proves stratification) ----------
+    // 100% stacked bars: if every bar looks the same, the folds are stratified.
+    const foldCanvas = data.cv_folds && data.cv_folds.length ? makeCanvas('chart-test-folds', 260) : null;
+    if (foldCanvas) {
+        new Chart(foldCanvas, {
+            type: 'bar',
+            data: {
+                labels: data.cv_folds.map(f => 'Fold ' + f.fold + ' (' + f.n_val + ')'),
+                datasets: data.cancer_types.map(type => ({
+                    label: type,
+                    data: data.cv_folds.map(f => Math.round((f.val_mix[type] || 0) / f.n_val * 1000) / 10),
+                    backgroundColor: colourFor(type),
+                    borderColor: '#FFFFFF',
+                    borderWidth: 1
+                }))
+            },
+            options: {
+                indexAxis: 'y',
+                maintainAspectRatio: false,
+                scales: {
+                    x: { stacked: true, min: 0, max: 100, title: { display: true, text: '% of patients in the fold' } },
+                    y: { stacked: true }
+                },
+                plugins: {
+                    legend: { position: 'bottom' },
+                    tooltip: { callbacks: { label: item => item.dataset.label + ': ' + item.raw + '%' } }
+                }
+            }
+        });
+    }
+    
     // ---------- Chart C: ROC curve per cancer type ----------
     const rocCanvas = makeCanvas('chart-test-roc', 360);
     if (rocCanvas) {
