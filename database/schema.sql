@@ -321,3 +321,5 @@ CREATE TABLE appointments (
     CONSTRAINT fk_appointments_professional
         FOREIGN KEY (professional_id) REFERENCES professionals(professional_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
+
+
