@@ -9,7 +9,7 @@
  *                           workflow: awaiting report -> report draft -> released  -> #chart-pipeline
  *   4. Accuracy by organ group  latest model vs recorded diagnosis -> #chart-group-accuracy
  *   5. Mutations in selected genes  patients per gene, by organ group -> #chart-genes
- *   6. Recent activity    the last 10 reviews by oncologists
+ *   6. Recent feedback    the last 10 ratings from oncologists (their form: oncologist/prediction-feedback.php)
  *   7. Patients           de-identified, 20 per page, filter by ID and cancer type
  *   8. Mutation explorer  filters + table + related-patients panel
  *
@@ -166,14 +166,15 @@ foreach ($pdo->query("SELECT cancer_type_id, COUNT(*) AS n
 }
 
 // ---------------------------------------------------------------------------
-// 6. Recent activity: the last 10 reviews (feedback by the oncologist who ran the prediction)
+// 6. Recent feedback from oncologists: the last 10 (any oncologist: the one who ran the
+//    prediction or another doctor assigned to the patient)
 // ---------------------------------------------------------------------------
 $recent = $pdo->query(
     "SELECT f.created_at, f.feedback_rating, p.prediction_id, p.patient_id, p.model_used,
             pr.user_id AS doctor_id, pr.first_name, pr.last_name
      FROM feedback f
-     JOIN predictions p    ON p.prediction_id = f.prediction_id AND p.user_id = f.user_id
-     JOIN professionals pr ON pr.user_id = f.user_id
+     JOIN predictions p    ON p.prediction_id = f.prediction_id
+     JOIN professionals pr ON pr.user_id = f.user_id AND pr.professional_type = 'oncologist'
      WHERE 1 = 1" . visible_patients_sql($pdo, 'p.patient_id') . "
      ORDER BY f.created_at DESC, f.feedback_id DESC
      LIMIT 10"
@@ -550,11 +551,11 @@ require __DIR__ . '/../../../includes/header.php';
 </section>
 
 <!-- ===================================================================
-     6. Recent activity: the last 10 reviews. Each row opens that prediction.
+     6. Recent feedback from oncologists: the last 10. Each row opens that prediction.
      =================================================================== -->
 <section class="card" aria-labelledby="activity-heading">
     <div class="card-header">
-        <h2 id="activity-heading">Recent reviews</h2>
+        <h2 id="activity-heading">Recent feedback from oncologists</h2>
         <a class="small-text" href="research-predictions.php?tab=all">All predictions</a>
     </div>
 
@@ -582,7 +583,7 @@ require __DIR__ . '/../../../includes/header.php';
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$recent): ?>
-                <tr><td colspan="6" class="empty">No reviews yet.</td></tr>
+                <tr><td colspan="6" class="empty">No oncologist feedback yet. Doctors rate predictions from their patient pages.</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>

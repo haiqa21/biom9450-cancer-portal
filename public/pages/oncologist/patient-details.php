@@ -191,6 +191,16 @@ try {
             WHERE p.patient_id = ? ORDER BY p.created_at DESC, pr.prediction_probability DESC");
         $stmt->execute([$patient_id]);
         $aiPredictions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // One row per prediction for the feedback list, with my rating if I've given one
+        // (oncologist/prediction-feedback.php; the research team sees this feedback)
+        $stmt = $pdo->prepare("SELECT p.prediction_id, p.model_used, p.created_at, f.feedback_rating
+            FROM predictions p
+            LEFT JOIN feedback f ON f.feedback_id = (SELECT MAX(f2.feedback_id) FROM feedback f2
+                                                    WHERE f2.prediction_id = p.prediction_id AND f2.user_id = ?)
+            WHERE p.patient_id = ? ORDER BY p.created_at DESC, p.prediction_id DESC");
+        $stmt->execute([$user_id, $patient_id]);
+        $myPredictionFeedback = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
 } catch (PDOException $e) {
@@ -310,6 +320,18 @@ try {
         <?php elseif (!$aiPredictions): ?><p>No AI predictions have been generated for this patient yet.</p>
         <?php else: ?><p>AI-generated results are shown for review and are not a substitute for clinical judgement.</p>
             <?php foreach ($aiPredictions as $prediction): ?><article class="record-card"><h3><?= h($prediction['cancer_name']) ?> (<?= h($prediction['cancer_code']) ?>)</h3><p><strong>Probability:</strong> <?= h(number_format((float)$prediction['prediction_probability'] * 100, 2)) ?>%</p><p><strong>Model:</strong> <?= h($prediction['model_used']) ?></p><p><strong>Generated:</strong> <?= h(formatDate($prediction['created_at'])) ?></p></article><?php endforeach; ?>
+
+            <!-- Feedback on each prediction (same form as the researchers'; they see doctors' feedback) -->
+            <h3>Your feedback on AI predictions</h3>
+            <p>Rate how useful each prediction was. Your feedback goes to the research team to help judge and improve the model.</p>
+            <div class="table-wrapper"><table><thead><tr><th>Model</th><th>Generated</th><th>Your rating</th><th></th></tr></thead><tbody>
+                <?php foreach ($myPredictionFeedback ?? [] as $row): ?><tr>
+                    <td><?= h($row['model_used']) ?></td>
+                    <td><?= h(formatDate($row['created_at'])) ?></td>
+                    <td><?= $row['feedback_rating'] !== null ? h($row['feedback_rating']) . ' / 5' : 'Not given' ?></td>
+                    <td><a href="prediction-feedback.php?id=<?= (int)$row['prediction_id'] ?>#feedback-form"><?= $row['feedback_rating'] !== null ? 'Edit feedback' : 'Give feedback' ?></a></td>
+                </tr><?php endforeach; ?>
+            </tbody></table></div>
         <?php endif; ?>
     </section>
     <p class="note">CancerInsight is a research and workflow prototype. Information shown is not a substitute for clinical judgement.</p>

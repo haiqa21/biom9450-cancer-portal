@@ -16,11 +16,14 @@
  *                      (prediction_mutations); the expression model uses none
  *      Genes behind the call  for the logistic-regression model (ml/model.json): the gene weights
  *                      for the called type, the patient's own genes first -> #chart-prediction-genes
- *   5. Feedback        every entry, newest first, with the spread of ratings
- *   6. My feedback     rating 1-5 + comment (#feedback-form), posted to feedback-save.php
+ *   5. Feedback        every entry, newest first, with the spread of ratings, in two groups:
+ *                      from oncologists (their own feedback form: oncologist/prediction-feedback.php)
+ *                      and from researchers
+ *   6. My feedback     rating 1-5 + comment (#feedback-form), posted to feedback-save.php;
+ *                      the form is shared with the oncologists (includes/partials/feedback-form.php)
  */
 
-require_once __DIR__ . '/../../../includes/research.php';
+require_once __DIR__ . '/../../../includes/feedback.php';   // also loads research.php
 
 $currentUser = research_require_login();       // also connects: $pdo
 $me = $currentUser['user_id'];
@@ -45,15 +48,6 @@ $stmt = $pdo->prepare("SELECT pv.*, pr.first_name, pr.last_name
                        LEFT JOIN professionals pr ON pr.user_id = pv.doctor_id");
 $stmt->execute([$predictionId]);
 $prediction = $stmt->fetch();
-
-// ---------------------------------------------------------------------------
-// Messages handed back by feedback-save.php (post/redirect/get), each read once
-// ---------------------------------------------------------------------------
-$token  = csrf_token();
-$flash  = $_SESSION['flash'] ?? null;
-$errors = $_SESSION['form_errors'] ?? [];
-$old    = $_SESSION['form_old'] ?? [];
-unset($_SESSION['flash'], $_SESSION['form_errors'], $_SESSION['form_old']);
 
 if (!$prediction) {
     http_response_code(404);
@@ -191,22 +185,17 @@ $ratingCounts = array_fill_keys(range(1, 5), 0);
 foreach ($feedback as $f) {
     $ratingCounts[(int)$f['feedback_rating']]++;
 }
+// shown in two groups: the doctors (including the one who ran the prediction) and researchers
+$feedbackGroups = [
+    'oncologist' => ['From oncologists', array_values(array_filter($feedback, fn($f) => $f['professional_type'] === 'oncologist'))],
+    'researcher' => ['From researchers', array_values(array_filter($feedback, fn($f) => $f['professional_type'] !== 'oncologist'))],
+];
 
 // ---------------------------------------------------------------------------
 // 6. My feedback: saved row (latest), or what I typed if the last submit failed
 // ---------------------------------------------------------------------------
-$saved = null;
-foreach ($feedback as $f) {
-    if ((int)$f['user_id'] === $me) {
-        $saved = $f;
-        break;
-    }
-}
-$form = $old ?: ($saved ? ['rating' => (string)$saved['feedback_rating'], 'comment' => (string)$saved['comments']] : []);
-$formValue = fn(string $key) => $form[$key] ?? '';
-$fieldError = fn(string $key): string => isset($errors[$key])
-    ? '<p class="field-error" id="' . e($key) . '-error">' . e($errors[$key]) . '</p>'
-    : '';
+$feedbackSaved = feedback_mine($pdo, $predictionId, $me);
+$feedbackState = feedback_form_state($feedbackSaved);     // flash message, errors and values, read once
 
 // Next prediction without my feedback (oldest first, so a queue can be worked through)
 $stmt = $pdo->prepare('SELECT pv.prediction_id FROM (' . prediction_sql() . ') pv
@@ -506,12 +495,14 @@ require __DIR__ . '/../../../includes/header.php';
         </ul>
     </div>
 
+    <?php foreach ($feedbackGroups as $groupKey => [$groupTitle, $entries]): ?>
+    <h3 class="feedback-group"><?= e($groupTitle) ?> <span class="muted">(<?= count($entries) ?>)</span></h3>
+    <?php if ($entries): ?>
     <ul class="feedback-list">
-        <?php foreach ($feedback as $f): ?>
+        <?php foreach ($entries as $f): ?>
         <li class="feedback-entry">
             <p class="feedback-meta">
                 <strong><?= $f['first_name'] ? 'Dr ' . e($f['first_name'] . ' ' . $f['last_name']) : 'Unknown user' ?></strong>
-                · <?= e(ucfirst($f['professional_type'] ?? '')) ?>
                 <?= (int)$f['user_id'] === (int)$prediction['doctor_id'] ? ' · ran this prediction' : '' ?>
                 <?= (int)$f['user_id'] === $me ? ' · you' : '' ?>
                 · <span class="muted"><?= e(format_date($f['created_at'])) ?></span>
@@ -524,75 +515,21 @@ require __DIR__ . '/../../../includes/header.php';
         <?php endforeach; ?>
     </ul>
     <?php else: ?>
+    <p class="muted small-text"><?= $groupKey === 'oncologist' ? 'No oncologist has rated this prediction yet.' : 'No researcher has rated this prediction yet.' ?></p>
+    <?php endif; ?>
+    <?php endforeach; ?>
+    <?php else: ?>
     <p class="muted">No feedback yet. Be the first.</p>
     <?php endif; ?>
 </section>
 
 <!-- ===================================================================
-     6. My feedback. POSTs to feedback-save.php, which checks everything again
-     (the browser checks are only for speed) and comes back here with a message.
-     The feedback table stores a 1-5 rating and an optional comment.
+     6. My feedback: the shared form (includes/partials/feedback-form.php). POSTs to
+     feedback-save.php, which checks everything again and comes back here with a message.
      =================================================================== -->
-<section class="card" aria-labelledby="my-feedback-heading" id="feedback-form">
-    <div class="card-header">
-        <h2 id="my-feedback-heading">My feedback</h2>
-        <?php if ($saved): ?>
-        <span class="muted small-text">Last saved <?= e(format_date($saved['created_at'])) ?></span>
-        <?php endif; ?>
-    </div>
-
-    <?php if ($flash): ?>
-    <p class="flash" role="status"><?= e($flash) ?></p>
-    <?php endif; ?>
-
-    <?php if ($errors): ?>
-    <div class="error-summary" role="alert">
-        <p><strong>Please fix <?= count($errors) === 1 ? 'this' : 'these' ?>:</strong></p>
-        <ul>
-            <?php foreach ($errors as $field => $message): ?>
-            <li><a href="#<?= e($field) ?>"><?= e($message) ?></a></li>
-            <?php endforeach; ?>
-        </ul>
-    </div>
-    <?php endif; ?>
-
-    <form class="feedback-form" method="post" action="feedback-save.php" novalidate>
-        <!-- Which prediction, and the CSRF token that proves the form came from this site -->
-        <input type="hidden" name="prediction_id" value="<?= $predictionId ?>">
-        <input type="hidden" name="csrf_token" value="<?= e($token) ?>">
-
-        <!-- Rating 1-5 (required). The first radio carries the id so error links can focus it. -->
-        <fieldset class="form-group">
-            <legend>How useful was this prediction? <span class="required" aria-hidden="true">*</span></legend>
-            <div class="choice-row">
-                <?php for ($n = 1; $n <= 5; $n++): ?>
-                <label class="choice">
-                    <input type="radio" name="rating" value="<?= $n ?>" required
-                           <?= $n === 1 ? 'id="rating"' : '' ?>
-                           <?= (string)$formValue('rating') === (string)$n ? 'checked' : '' ?>>
-                    <?= $n ?><?= $n === 1 ? ' Not useful' : ($n === 5 ? ' Very useful' : '') ?>
-                </label>
-                <?php endfor; ?>
-            </div>
-            <?= $fieldError('rating') ?>
-        </fieldset>
-
-        <!-- Comment (optional) -->
-        <div class="field">
-            <label for="comment">Comment <span class="muted">(optional)</span></label>
-            <textarea id="comment" name="comment" rows="4" maxlength="<?= FEEDBACK_COMMENT_MAX ?>"
-                      aria-describedby="comment-count"
-                      placeholder="For example: which cancer type you think it is, or a concern about the sample"><?= e($formValue('comment')) ?></textarea>
-            <p class="hint counter" id="comment-count" data-max="<?= FEEDBACK_COMMENT_MAX ?>">
-                <span class="num"><?= mb_strlen($formValue('comment')) ?></span> / <?= FEEDBACK_COMMENT_MAX ?>
-            </p>
-            <?= $fieldError('comment') ?>
-        </div>
-
-        <div class="form-actions">
-            <button type="submit" class="btn btn-primary"><?= $saved ? 'Update feedback' : 'Submit feedback' ?></button>
-        </div>
-    </form>
-</section>
+<?php
+$feedbackAction = 'feedback-save.php';
+require __DIR__ . '/../../../includes/partials/feedback-form.php';
+?>
 
 <?php require __DIR__ . '/../../../includes/footer.php'; ?>

@@ -42,6 +42,8 @@
  *   7. Feedback form             (CSRF, validation, save, update, shows in My feedback, cleanup)
  *   8. Oncologist workflow and consent  (doctor's assessment -> report draft -> released, and
  *                                patients who say no to research or AI are hidden; uses temporary rows)
+ *   9. Oncologist feedback form  (oncologist/prediction-feedback.php: access, validation, save/update,
+ *                                hidden researcher feedback, and researchers seeing the doctor's feedback)
  */
 
 declare(strict_types=1);
@@ -1035,6 +1037,104 @@ if (!table_exists($pdo, 'clinician_assessments') || !table_exists($pdo, 'oncolog
     }
 }
 
+
+
+// ===========================================================================
+// 9. Oncologist feedback form
+// ===========================================================================
+section('9. Oncologist feedback form');
+
+$doctorId = (int)$pdo->query("SELECT u.user_id FROM users u WHERE u.email = " . $pdo->quote($oncologistEmail))->fetchColumn();
+// a prediction this doctor ran (visible to researchers) and one by another doctor for a patient not assigned to them
+$stmt = $pdo->prepare('SELECT pv.prediction_id, pv.patient_id FROM (' . prediction_sql() . ') pv WHERE pv.doctor_id = ? ORDER BY pv.prediction_id LIMIT 1');
+$stmt->execute([$doctorId]);
+[$ownPrediction, $ownPatient] = array_map('intval', $stmt->fetch(PDO::FETCH_NUM));
+$assignedSql = table_exists($pdo, 'oncologist_patients')
+    ? ' AND NOT EXISTS (SELECT 1 FROM oncologist_patients op WHERE op.patient_id = p.patient_id AND op.user_id = ' . $doctorId . ')' : '';
+$otherPrediction = (int)$pdo->query("SELECT p.prediction_id FROM predictions p WHERE p.user_id <> $doctorId$assignedSql ORDER BY p.prediction_id LIMIT 1")->fetchColumn();
+$otherPatient = (int)$pdo->query("SELECT patient_id FROM predictions WHERE prediction_id = $otherPrediction")->fetchColumn();
+$researcherId = $ids['researcher'];
+$assignedRow = false;
+
+$doctor = new Browser($base);
+$doctor->login($oncologistEmail, 'oncologist');
+$doctorRow = fn() => $pdo->query("SELECT feedback_rating, comments FROM feedback WHERE prediction_id = $ownPrediction AND user_id = $doctorId")->fetchAll();
+$ratingsBefore = (int)$pdo->query("SELECT COUNT(*) FROM feedback WHERE user_id = $doctorId")->fetchColumn();
+
+try {
+    check("the oncologist's feedback page loads with the shared form, and hides researchers' feedback", function () use ($pdo, $doctor, $ownPrediction, $researcherId) {
+        $pdo->prepare("INSERT INTO feedback (prediction_id, user_id, feedback_rating, comments) VALUES (?, ?, 2, 'TEST researcher-only comment')")
+            ->execute([$ownPrediction, $researcherId]);
+        $r = $doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction");
+        same(200, $r['status'], 'status');
+        no_php_errors($r['body'], 'oncologist feedback page');
+        same('Feedback on the AI prediction', h1($r['body']), 'heading');
+        contains($r['body'], 'action="feedback-save.php"', 'form posts to the oncologist handler');
+        ok(hidden_input($r['body'], 'csrf_token') !== null, 'no CSRF token');
+        ok(!str_contains($r['body'], 'TEST researcher-only comment'), "a researcher's feedback is shown to the oncologist");
+        contains($r['body'], '../styles/app.css', 'shared styles from the oncologist folder');
+    });
+
+    check("another doctor's patient (not assigned) is not available, page or form", function () use ($doctor, $otherPrediction) {
+        same(404, $doctor->get("oncologist/prediction-feedback.php?id=$otherPrediction")['status'], 'page');
+        same(404, $doctor->get('oncologist/prediction-feedback.php?id=abc')['status'], 'malformed id');
+        $token = hidden_input($doctor->get('oncologist/prediction-feedback.php?id=' . $GLOBALS['ownPrediction'])['body'], 'csrf_token');
+        $r = $doctor->post('oncologist/feedback-save.php', ['prediction_id' => $otherPrediction, 'csrf_token' => $token, 'rating' => 4, 'comment' => '']);
+        same(400, $r['status'], 'form handler');
+    });
+
+    check('researchers and signed-out users cannot use the oncologist form', function () use ($browser, $base, $ownPrediction) {
+        ok(str_contains((string)$browser->get("oncologist/prediction-feedback.php?id=$ownPrediction")['location'], 'login.php'), 'researcher reached the oncologist page');
+        $r = $browser->post('oncologist/feedback-save.php', ['prediction_id' => $ownPrediction, 'rating' => 4]);
+        ok(str_contains((string)$r['location'], 'login.php'), 'researcher reached the oncologist handler');
+        same(405, (new Browser($base))->get('oncologist/feedback-save.php')['status'], 'GET on the handler');
+    });
+
+    check('a forged token or a bad rating is not saved', function () use ($doctor, $ownPrediction, $doctorRow) {
+        $doctor->post('oncologist/feedback-save.php', ['prediction_id' => $ownPrediction, 'csrf_token' => 'forged', 'rating' => 4, 'comment' => 'x']);
+        contains($doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction")['body'], 'Your session expired', 'message');
+        $token = hidden_input($doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction")['body'], 'csrf_token');
+        $doctor->post('oncologist/feedback-save.php', ['prediction_id' => $ownPrediction, 'csrf_token' => $token, 'rating' => 0, 'comment' => 'kept']);
+        contains($doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction")['body'], 'Rate how useful the prediction was, from 1 to 5.', 'error message');
+        same([], $doctorRow(), 'saved rows');
+    });
+
+    check('the doctor saves feedback, then updates the same entry', function () use ($doctor, $ownPrediction, $doctorRow) {
+        $token = hidden_input($doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction")['body'], 'csrf_token');
+        $r = $doctor->post('oncologist/feedback-save.php', ['prediction_id' => $ownPrediction, 'csrf_token' => $token, 'rating' => 5, 'comment' => 'TEST doctor comment: agreed with my assessment']);
+        same(303, $r['status'], 'status');
+        contains($doctor->get("oncologist/prediction-feedback.php?id=$ownPrediction")['body'], 'the research team will see it', 'confirmation');
+        $doctor->post('oncologist/feedback-save.php', ['prediction_id' => $ownPrediction, 'csrf_token' => $token, 'rating' => 4, 'comment' => 'TEST doctor comment: agreed with my assessment']);
+        $rows = $doctorRow();
+        same(1, count($rows), 'rows for this doctor and prediction');
+        same(4, (int)$rows[0]['feedback_rating'], 'rating after the update');
+    });
+
+    check("researchers see the doctor's feedback: comparison page, dashboard and doctor detail", function () use ($browser, $ownPrediction, $doctorId, $ratingsBefore) {
+        $page = $browser->get("research-prediction.php?id=$ownPrediction")['body'];
+        no_php_errors($page, 'comparison page with doctor feedback');
+        $oncologists = substr($page, strpos($page, 'From oncologists'), max(0, strpos($page, 'From researchers') - strpos($page, 'From oncologists')));
+        contains($oncologists, 'TEST doctor comment: agreed with my assessment', 'doctor comment under "From oncologists"');
+        contains($oncologists, 'ran this prediction', 'marked as the doctor who ran it');
+        contains(substr($page, strpos($page, 'From researchers')), 'TEST researcher-only comment', 'researcher comment under "From researchers"');
+        contains($browser->get('researcher-dashboard.php')['body'], "research-prediction.php?id=$ownPrediction\">Compare", 'listed in recent oncologist feedback');
+        $ratings = chart_data($browser->get("research-doctor.php?id=$doctorId")['body'], 'doctor detail')['chart-doctor-ratings']['ratings'];
+        same($ratingsBefore + 1, array_sum(array_column($ratings, 'count')), "doctor's ratings chart");
+    });
+
+    if (table_exists($pdo, 'oncologist_patients')) {
+        check('a doctor can give feedback on predictions for a patient assigned to them', function () use ($pdo, $doctor, $doctorId, $otherPrediction, $otherPatient, &$assignedRow) {
+            $pdo->prepare("INSERT INTO oncologist_patients (user_id, patient_id, assignment_status) VALUES (?, ?, 'active')")->execute([$doctorId, $otherPatient]);
+            $assignedRow = true;
+            same(200, $doctor->get("oncologist/prediction-feedback.php?id=$otherPrediction")['status'], 'assigned patient');
+        });
+    }
+} finally {
+    $pdo->exec("DELETE FROM feedback WHERE prediction_id = $ownPrediction AND user_id IN ($doctorId, $researcherId)");
+    if ($assignedRow) {
+        $pdo->exec("DELETE FROM oncologist_patients WHERE user_id = $doctorId AND patient_id = $otherPatient");
+    }
+}
 
 // ===========================================================================
 summary:
