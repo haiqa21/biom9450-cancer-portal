@@ -142,3 +142,47 @@ const DATA_QUALITY_REASONS = [
 
 /** Longest feedback comment accepted, in characters (the form's counter uses the same number). */
 const FEEDBACK_COMMENT_MAX = 2000;
+
+/*
+ * Appointments. Statuses are the values stored in appointments.status.
+ */
+
+/** Types of appointment a patient can request. The booking form sends these exact values. */
+const APPOINTMENT_TYPES = ['Results review', 'Treatment check-in', 'Follow-up', 'Other'];
+
+/** appointments.status => label shown to patients. */
+const APPOINTMENT_STATUS_LABELS = [
+    'requested' => 'Awaiting confirmation',
+    'confirmed' => 'Confirmed',
+    'completed' => 'Completed',
+    'cancelled' => 'Cancelled',
+];
+
+function appointment_status_label(string $status): string
+{
+    return APPOINTMENT_STATUS_LABELS[$status] ?? ucfirst($status);
+}
+
+/** Chip colour for a status (chip-success / chip-error exist in app.css). */
+function appointment_chip_class(string $status): string
+{
+    if ($status === 'confirmed') {
+        return 'chip chip-success';
+    }
+    if ($status === 'cancelled') {
+        return 'chip chip-error';
+    }
+    return 'chip';
+}
+
+/** Name of the clinician on an appointment, from the joined professionals row. */
+function appointment_care_team(array $appointment): string
+{
+    return $appointment['prof_first'] ? 'Dr ' . $appointment['prof_first'] . ' ' . $appointment['prof_last'] : 'your care team';
+}
+
+/** 09:15:00 -> 9:15 am. Null time means not yet set. */
+function appointment_time_label(?string $time): string
+{
+    return $time ? date('g:i a', strtotime($time)) : 'Time to be confirmed';
+}

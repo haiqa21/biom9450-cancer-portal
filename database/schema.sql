@@ -32,6 +32,8 @@ CREATE TABLE patients (
     sex          ENUM('female', 'male', 'other', 'unknown') NOT NULL DEFAULT 'unknown',
     country      VARCHAR(100) NOT NULL,
     photo_path   VARCHAR(255) NULL,
+    ai_data_consent   TINYINT(1) NOT NULL DEFAULT 0,  -- patient allows AI models to use their data
+    ai_report_consent TINYINT(1) NOT NULL DEFAULT 0,  -- patient allows AI to help write their final report
     CONSTRAINT fk_patients_user
         FOREIGN KEY (user_id) REFERENCES users(user_id)
         ON DELETE SET NULL
@@ -298,6 +300,26 @@ CREATE TABLE audit_logs (
     CONSTRAINT fk_audit_user
         FOREIGN KEY (user_id) REFERENCES users(user_id)
         ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+
+-- ==========================================
+-- APPOINTMENTS (patient bookings and requests)
+-- ==========================================
+CREATE TABLE appointments (
+    appointment_id    INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    patient_id        INT UNSIGNED NOT NULL,
+    professional_id   INT UNSIGNED NULL,
+    appointment_date  DATE NOT NULL,
+    appointment_time  TIME NULL,
+    appointment_type  VARCHAR(100) NOT NULL,
+    location          VARCHAR(255) NULL,
+    status            ENUM('requested', 'confirmed', 'completed', 'cancelled') NOT NULL DEFAULT 'requested',
+    requested_note    VARCHAR(500) NULL,
+    CONSTRAINT fk_appointments_patient
+        FOREIGN KEY (patient_id) REFERENCES patients(patient_id) ON DELETE CASCADE,
+    CONSTRAINT fk_appointments_professional
+        FOREIGN KEY (professional_id) REFERENCES professionals(professional_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 
