@@ -9,7 +9,9 @@ $usingPlaceholder = file_exists($placeholderFile);
 if ($usingPlaceholder) {
     $data        = require $placeholderFile;
     $currentUser = $data['user'];
-    $patient     = array_merge($data['patient'], $data['ai_settings']);
+    $patient     = $data['patient'];
+    $aiProcessing = (bool)$data['ai_settings']['ai_processing'];
+    $aiReport     = (bool)$data['ai_settings']['ai_report'];
 } else {
     if (empty($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'patient') {
         header('Location: login.php');
@@ -17,11 +19,9 @@ if ($usingPlaceholder) {
     }
 
     require_once __DIR__ . '/../../includes/db.php';
+    require_once __DIR__ . '/../../includes/consent.php';
 
-    $stmt = $pdo->prepare(
-        'SELECT patient_id, first_name, last_name, ai_data_consent, ai_report_consent
-         FROM patients WHERE user_id = ?'
-    );
+    $stmt = $pdo->prepare('SELECT patient_id, first_name, last_name FROM patients WHERE user_id = ?');
     $stmt->execute([$_SESSION['user_id']]);
     $patient = $stmt->fetch();
 
@@ -30,28 +30,37 @@ if ($usingPlaceholder) {
         exit('No patient record is linked to this account. Please contact your care team.');
     }
 
-    // Save the two AI choices. Each checkbox is off unless it was ticked.
+    $pid = (int)$patient['patient_id'];
+
+    // Save: each choice is recorded only if it differs from the current one
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!hash_equals(csrf_token(), $_POST['csrf_token'] ?? '')) {
             http_response_code(400);
             exit('Your session has expired. Please go back and try again.');
         }
 
-        $dataConsent   = isset($_POST['ai_data_consent'])   ? 1 : 0;
-        $reportConsent = isset($_POST['ai_report_consent']) ? 1 : 0;
-
-        $pdo->prepare('UPDATE patients SET ai_data_consent = ?, ai_report_consent = ? WHERE patient_id = ?')
-            ->execute([$dataConsent, $reportConsent, $patient['patient_id']]);
+        $choices = [
+            'ai_processing' => isset($_POST['ai_processing']) ? 'granted' : 'denied',
+            'ai_report'     => isset($_POST['ai_report'])     ? 'granted' : 'denied',
+        ];
+        foreach ($choices as $type => $newStatus) {
+            if ((latest_consent_status($pdo, $pid, $type) ?? 'denied') !== $newStatus) {
+                record_consent($pdo, $pid, $type, $newStatus, (int)$_SESSION['user_id']);
+            }
+        }
 
         $pdo->prepare(
             'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, ip_address)
              VALUES (?, ?, ?, ?, ?)'
-        )->execute([$_SESSION['user_id'], 'update_ai_settings', 'patients', $patient['patient_id'], $_SERVER['REMOTE_ADDR'] ?? null]);
+        )->execute([$_SESSION['user_id'], 'update_ai_settings', 'patients', $pid, $_SERVER['REMOTE_ADDR'] ?? null]);
 
         // Post-redirect-get so a refresh does not resubmit the form
         header('Location: settings.php?saved=1');
         exit();
     }
+
+    $aiProcessing = consent_granted($pdo, $pid, 'ai_processing');
+    $aiReport     = consent_granted($pdo, $pid, 'ai_report');
 }
 
 $pageTitle   = 'Settings';
@@ -86,17 +95,17 @@ require __DIR__ . '/../../includes/header.php';
 
         <div class="setting">
             <label class="setting-control">
-                <input type="checkbox" name="ai_data_consent" value="1"<?= $patient['ai_data_consent'] ? ' checked' : '' ?>>
+                <input type="checkbox" name="ai_processing" value="1"<?= $aiProcessing ? ' checked' : '' ?>>
                 <span class="setting-text">
-                    <strong>Let AI use my data</strong>
-                    <span class="muted">Allow CancerInsight's AI models to use your test results and records. You can change this at any time.</span>
+                    <strong>Let AI analyse my data</strong>
+                    <span class="muted">Allow CancerInsight's AI models to analyse your mutation results. This is the same consent your care team records with you. You can change it at any time.</span>
                 </span>
             </label>
         </div>
 
         <div class="setting">
             <label class="setting-control">
-                <input type="checkbox" name="ai_report_consent" value="1"<?= $patient['ai_report_consent'] ? ' checked' : '' ?>>
+                <input type="checkbox" name="ai_report" value="1"<?= $aiReport ? ' checked' : '' ?>>
                 <span class="setting-text">
                     <strong>Use AI to help write my final report</strong>
                     <span class="muted">AI may help draft the report your care team gives you. Your care team reviews it before it is released to you.</span>

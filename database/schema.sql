@@ -32,8 +32,6 @@ CREATE TABLE patients (
     sex          ENUM('female', 'male', 'other', 'unknown') NOT NULL DEFAULT 'unknown',
     country      VARCHAR(100) NOT NULL,
     photo_path   VARCHAR(255) NULL,
-    ai_data_consent   TINYINT(1) NOT NULL DEFAULT 0,  -- patient allows AI models to use their data
-    ai_report_consent TINYINT(1) NOT NULL DEFAULT 0,  -- patient allows AI to help write their final report
     CONSTRAINT fk_patients_user
         FOREIGN KEY (user_id) REFERENCES users(user_id)
         ON DELETE SET NULL
@@ -323,3 +321,18 @@ CREATE TABLE appointments (
 ) ENGINE=InnoDB;
 
 
+-- ==========================================
+-- PATIENT CONSENTS (append-only; newest row per type is current)
+-- ==========================================
+CREATE TABLE patient_consents (
+    consent_id      INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    patient_id      INT UNSIGNED NOT NULL,
+    consent_type    ENUM('ai_processing', 'research', 'ai_report') NOT NULL,
+    consent_status  ENUM('granted', 'denied') NOT NULL,
+    recorded_by     INT UNSIGNED NULL,
+    recorded_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_consents_patient
+        FOREIGN KEY (patient_id) REFERENCES patients(patient_id) ON DELETE CASCADE,
+    CONSTRAINT fk_consents_recorded_by
+        FOREIGN KEY (recorded_by) REFERENCES users(user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;

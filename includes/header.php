@@ -114,6 +114,7 @@ $initials = implode('', array_map(
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
+        <link rel="stylesheet" href="styles/palette.css">
         <link rel="stylesheet" href="styles/app.css">
         <?php foreach ($pageStyles as $style): ?>
         <link rel="stylesheet" href="styles/<?= e($style) ?>">

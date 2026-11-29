@@ -21,7 +21,7 @@ $pageScripts = ['chart.umd.min.js', 'prediction-charts.js', 'research-prediction
 $predictionId = (int)($_GET['id'] ?? 0);
 
 // Load the saved prediction: null when the id is unknown or the patient
-// hasn't agreed to AI use (load_prediction_view() checks ai_consent).
+// hasn't agreed to AI use (load_prediction_view() checks the latest AI-processing consent).
 // TODO: also treat status = 'awaiting_diagnosis' as not available, once predictions.status exists.
 $view = null;
 if ($predictionId > 0) {

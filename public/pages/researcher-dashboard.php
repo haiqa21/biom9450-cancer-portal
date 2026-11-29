@@ -59,7 +59,7 @@ if (isset($_GET['genes'])) {
 $geneCounts = array_fill_keys($selectedGenes, array_fill_keys($cancerTypes, 0));
 $geneChartError = false;
 
-    //Once the schema has a research-consent column, count consenting patients only.
+    // Count only patients whose latest research consent is granted
     if ($selectedGenes) {
     // One "?" per selected gene, e.g. "?, ?, ?" for three genes
     $placeholders = implode(', ', array_fill(0, count($selectedGenes), '?'));
@@ -75,6 +75,9 @@ $geneChartError = false;
              JOIN patient_diagnoses pd ON pd.diagnosis_id = sd.diagnosis_id
              JOIN cancer_types ct      ON ct.cancer_type_id = pd.cancer_type_id
              WHERE g.gene_symbol IN ($placeholders)
+             AND (SELECT pc.consent_status FROM patient_consents pc
+                  WHERE pc.patient_id = s.patient_id AND pc.consent_type = 'research'
+                  ORDER BY pc.consent_id DESC LIMIT 1) = 'granted'
              GROUP BY g.gene_symbol, ct.cancer_name"
         );
         $stmt->execute($selectedGenes);   // the gene names go in here, never into the SQL text
