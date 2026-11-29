@@ -22,7 +22,8 @@ $me = $currentUser['user_id'];
 $pageTitle   = 'Prediction';
 $activePage  = 'research-predictions';         // keeps "Predictions" highlighted in the side nav
 $pageStyles  = ['research-prediction.css'];
-$pageScripts = ['research-prediction.js'];    // form niceties; the form works without it
+$pageScripts = ['research-prediction.js',     // form niceties; the form works without it
+                'research-charts.js'];        // draws the probability chart
 
 const TOP_PROBABILITIES = 5;                   // rows shown before "other types"
 const MUTATIONS_SHOWN   = 15;
@@ -297,7 +298,7 @@ require __DIR__ . '/../../includes/header.php';
                 </table>
             </div>
         </div>
-        <!-- Shape: {"cancer_types":["BRCA",...],"probabilities":{"BRCA":62.1,...},"diagnosis":"BRCA"}  (all types, %) -->
+        <!-- Shape: {"cancer_types":["BRCA",...],"probabilities":{"BRCA":62.1,...},"diagnosis":"BRCA","meta":{"BRCA":{"name":"...","group":"breast_gyn"}}}  (all types, %, highest first) -->
         <script type="application/json" id="chart-probabilities-data"><?= json_encode(
             [
                 'cancer_types'  => array_map(fn($id) => $typeOf($id)['code'], array_keys($probabilities)),
@@ -306,6 +307,10 @@ require __DIR__ . '/../../includes/header.php';
                     array_map(fn($v) => round((float)$v * 100, 2), array_values($probabilities))
                 ),
                 'diagnosis'     => $dxId ? $typeOf($dxId)['code'] : null,
+                'meta'          => (object)array_combine(
+                    array_map(fn($t) => $t['code'], $types),
+                    array_map(fn($t) => ['name' => $t['name'], 'group' => $t['group']], array_values($types))
+                ),
             ],
             JSON_HEX_TAG | JSON_HEX_AMP
         ) ?></script>
@@ -335,7 +340,7 @@ require __DIR__ . '/../../includes/header.php';
                     <tr>
                         <td><span class="gene"><?= e($m['gene_symbol']) ?></span></td>
                         <td class="mono"><?= e(variant_name($m)) ?></td>
-                        <td><span class="chip impact-<?= e(mutation_impact($m['mutation_type'])) ?>"><?= e(mutation_label($m['mutation_type'])) ?></span></td>
+                        <td><?= mutation_chip($m['mutation_type']) ?></td>
                         <td class="num"><?= $m['allele_frequency'] === null ? '—' : e(number_format((float)$m['allele_frequency'], 2)) ?></td>
                     </tr>
                     <?php endforeach; ?>

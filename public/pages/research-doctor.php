@@ -22,6 +22,7 @@ $currentUser = research_require_login();       // also connects: $pdo
 $pageTitle  = 'Doctor';
 $activePage = 'research-doctors';              // keeps "Doctors" highlighted in the side nav
 $pageStyles = ['research-doctor.css'];
+$pageScripts = ['research-charts.js'];      // draws the charts from the chart-*-data blocks
 
 const ROWS_PER_PAGE = 20;
 
@@ -196,7 +197,7 @@ require __DIR__ . '/../../includes/header.php';
     <div class="card-header">
         <h2 id="ratings-heading">How they rated the model</h2>
         <span class="muted small-text">
-            <?= $ratingTotal ? 'Average ' . number_format($avgRating, 1) . ' / 5 across ' . number_format($ratingTotal) . ' reviews' : 'No reviews yet' ?>
+            <?= $ratingTotal ? 'Average ' . rating_chip($avgRating, 1) . ' across ' . number_format($ratingTotal) . ' reviews' : 'No reviews yet' ?>
         </span>
     </div>
 
@@ -256,7 +257,7 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= e(ucfirst($p['sex'])) ?></td>
                     <td><?= cancer_chip($types[(int)$p['cancer_type_id']] ?? null) ?></td>
                     <td><?= $p['stage'] && $p['stage'] !== 'unknown' ? e($p['stage']) : '<span class="muted">Not recorded</span>' ?></td>
-                    <td><?= e(ucfirst($p['status'] ?? '')) ?></td>
+                    <td><?= dx_status_chip($p['status'] ?? null) ?></td>
                     <td class="num"><?= number_format($p['samples']) ?></td>
                     <td><?= $latest ? status_chip((bool)$latest['reviewed']) : '<span class="muted">None</span>' ?></td>
                 </tr>

@@ -292,15 +292,35 @@ function page_number(string $param, int $total, int $perPage): int
     return min($pages, max(1, (int)($_GET[$param] ?? 1)));
 }
 
-/** Rating chip: "4 / 5", green for 4-5, amber for 3, red for 1-2 (the number is always shown). */
-function rating_chip($rating): string
+/**
+ * Rating chip: "4 / 5", one colour per score from red (0) to green (5); the number is always shown.
+ * Also takes an average ("3.6 / 5"), coloured by its nearest whole score.
+ */
+function rating_chip($rating, int $decimals = 0): string
 {
     if ($rating === null || $rating === '') {
         return '<span class="muted">—</span>';
     }
-    $rating = (int)$rating;
-    $kind = $rating >= 4 ? 'agreement-agree' : ($rating === 3 ? 'agreement-partly' : 'agreement-disagree');
-    return '<span class="chip ' . $kind . '">' . $rating . ' / 5</span>';
+    $step = max(0, min(5, (int)round((float)$rating)));
+    return '<span class="chip rating-chip-' . $step . '">' . number_format((float)$rating, $decimals) . ' / 5</span>';
+}
+
+/** Mutation type chip: its own colour per type (see .mt-* in app.css), impact level on hover. */
+function mutation_chip(string $type): string
+{
+    $slug = in_array($type, MUTATION_TYPES, true) ? strtolower(preg_replace('/[^A-Za-z0-9_]/', '', $type)) : 'other';
+    return '<span class="chip mt mt-' . $slug . '" title="' . e(ucfirst(mutation_impact($type)) . ' impact') . '">'
+         . e(mutation_label($type)) . '</span>';
+}
+
+/** Diagnosis status chip: Active / Remission, coloured differently from the review statuses. */
+function dx_status_chip(?string $status): string
+{
+    if (!$status) {
+        return '<span class="muted">—</span>';
+    }
+    $kind = $status === 'remission' ? 'dx-remission' : 'dx-active';
+    return '<span class="chip ' . $kind . '">' . e(ucfirst($status)) . '</span>';
 }
 
 /** Patient label used everywhere researchers see a patient: the ID only, never a name. */

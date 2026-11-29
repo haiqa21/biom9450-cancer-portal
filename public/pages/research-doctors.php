@@ -21,6 +21,7 @@ $currentUser = research_require_login();       // also connects: $pdo
 $pageTitle  = 'Doctors';
 $activePage = 'research-doctors';
 $pageStyles = ['research-doctors.css'];
+$pageScripts = ['research-charts.js'];      // draws the charts from the chart-*-data blocks
 
 const DOCTORS_PER_PAGE = 20;
 
@@ -143,7 +144,13 @@ require __DIR__ . '/../../includes/header.php';
     <?= hidden_query_inputs(['q', 'speciality', 'institution', 'page']) ?>
     <div class="field">
         <label for="q">Search by name</label>
-        <input id="q" name="q" value="<?= e($search) ?>" placeholder="e.g. Okafor">
+        <!-- list="..." gives the browser's own suggestions as you type; any text still works -->
+        <input id="q" name="q" value="<?= e($search) ?>" placeholder="e.g. Okafor" list="doctor-names" autocomplete="off">
+        <datalist id="doctor-names">
+            <?php foreach (oncologist_names($pdo) as $doctorName): ?>
+            <option value="<?= e(substr($doctorName, 3)) ?>"></option>
+            <?php endforeach; ?>
+        </datalist>
     </div>
     <div class="field">
         <label for="speciality">Speciality</label>
@@ -198,7 +205,7 @@ require __DIR__ . '/../../includes/header.php';
                         <td><a href="research-doctor.php?id=<?= (int)$id ?>"><?= e($d['name']) ?></a></td>
                         <td class="num"><?= pct($d['model_pct']) ?></td>
                         <td class="num"><?= number_format($d['model_n']) ?></td>
-                        <td class="num"><?= $d['avg_rating'] === null ? '—' : number_format($d['avg_rating'], 1) . ' / 5' ?></td>
+                        <td class="num"><?= rating_chip($d['avg_rating'], 1) ?></td>
                     </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -219,7 +226,6 @@ require __DIR__ . '/../../includes/header.php';
         ],
         JSON_HEX_TAG | JSON_HEX_AMP
     ) ?></script>
-    <p class="muted small-text chart-note">Doctors whose patients have different cancer types aren't directly comparable: some types are harder for the model.</p>
 </section>
 
 <!-- ===================================================================
@@ -253,7 +259,7 @@ require __DIR__ . '/../../includes/header.php';
                         <?php else: ?>0<?php endif; ?>
                     </td>
                     <td class="num"><?= pct($d['model_pct']) ?></td>
-                    <td class="num"><?= $d['avg_rating'] === null ? '—' : number_format($d['avg_rating'], 1) ?></td>
+                    <td class="num"><?= rating_chip($d['avg_rating'], 1) ?></td>
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$pageDoctors): ?>

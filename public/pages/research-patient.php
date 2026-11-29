@@ -23,6 +23,7 @@ $currentUser = research_require_login();       // also connects: $pdo
 $pageTitle  = 'Patient record';
 $activePage = 'researcher-dashboard';          // no "Patients" nav item, so keep Dashboard highlighted
 $pageStyles = ['research-patient.css'];
+$pageScripts = ['research-charts.js'];      // draws the charts from the chart-*-data blocks
 
 const MUTATIONS_PER_PAGE = 20;
 
@@ -222,7 +223,7 @@ require __DIR__ . '/../../includes/header.php';
             <?php if ($latestDx): ?>
             <?= cancer_chip($types[(int)$latestDx['cancer_type_id']] ?? null) ?>
             <span class="chip">Stage <?= e($latestDx['stage'] === 'unknown' ? 'not recorded' : $latestDx['stage']) ?></span>
-            <span class="chip"><?= e(ucfirst($latestDx['status'])) ?></span>
+            <?= dx_status_chip($latestDx['status']) ?>
             <?php endif; ?>
         </div>
         <?php if ($latestDx): ?>
@@ -303,7 +304,7 @@ require __DIR__ . '/../../includes/header.php';
                         <td><?= cancer_chip($types[(int)$d['cancer_type_id']] ?? null) ?></td>
                         <td><?= e(format_month($d['date_of_diagnosis'])) ?></td>
                         <td><?= $d['stage'] === 'unknown' ? '<span class="muted">Not recorded</span>' : e($d['stage']) ?></td>
-                        <td><?= e(ucfirst($d['status'])) ?></td>
+                        <td><?= dx_status_chip($d['status']) ?></td>
                     </tr>
                     <?php endforeach; ?>
                     <?php if (!$diagnoses): ?>
@@ -395,7 +396,7 @@ require __DIR__ . '/../../includes/header.php';
                         <span aria-label="changed to">→</span>
                         <span class="alt"><?= e($allele($m['altered_allele'])) ?></span>
                     </td>
-                    <td><span class="chip impact-<?= e(mutation_impact($m['mutation_type'])) ?>"><?= e(mutation_label($m['mutation_type'])) ?></span></td>
+                    <td><?= mutation_chip($m['mutation_type']) ?></td>
                     <td class="num"><?= $m['allele_frequency'] === null ? '—' : e(number_format((float)$m['allele_frequency'], 2)) ?></td>
                     <td>Sample <?= $sampleNumber[(int)$m['sample_id']] ?? '?' ?></td>
                 </tr>

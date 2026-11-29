@@ -5,7 +5,7 @@
  *
  *   1. Header             "Welcome back, Dr <name>"
  *   2. Tiles              patients, samples, awaiting review, reviewed, latest model accuracy
- *   3. Where predictions are   review status per model version   -> #chart-pipeline
+ *   3. Prediction timeline  how far each model version's predictions are through review -> #chart-pipeline
  *   4. Accuracy by organ group  latest model vs recorded diagnosis -> #chart-group-accuracy
  *   5. Mutations in selected genes  patients per gene, by organ group -> #chart-genes
  *   6. Recent activity    the last 10 reviews by oncologists
@@ -27,6 +27,7 @@ $currentUser = research_require_login();       // also connects: $pdo
 $pageTitle  = 'Dashboard';                     // browser tab: "Dashboard | CancerInsight"
 $activePage = 'researcher-dashboard';          // highlights "Dashboard" in the side nav
 $pageStyles = ['researcher-dashboard.css'];
+$pageScripts = ['research-charts.js'];      // draws the charts from the chart-*-data blocks
 
 const PATIENTS_PER_PAGE  = 20;
 const MUTATIONS_PER_PAGE = 10;
@@ -144,6 +145,21 @@ if ($selectedGenes) {
     uasort($geneCounts, fn($a, $b) => array_sum($b) <=> array_sum($a));    // most patients first
 }
 $maxGeneTotal = $geneCounts ? max(array_map('array_sum', $geneCounts)) : 0;
+
+// Patients in each organ group (by most recent diagnosis), so the gene chart can also show
+// "share of the group" and big groups don't dominate
+$groupPatients = array_fill_keys(array_keys(CANCER_GROUPS), 0);
+foreach ($pdo->query("SELECT cancer_type_id, COUNT(*) AS n
+                      FROM (SELECT d.patient_id, d.cancer_type_id,
+                                   ROW_NUMBER() OVER (PARTITION BY d.patient_id
+                                                      ORDER BY d.date_of_diagnosis DESC, d.diagnosis_id DESC) AS rn
+                            FROM patient_diagnoses d) latest
+                      WHERE rn = 1 GROUP BY cancer_type_id") as $row) {
+    $group = $types[(int)$row['cancer_type_id']]['group'] ?? null;
+    if (isset($groupPatients[$group])) {
+        $groupPatients[$group] += (int)$row['n'];
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 6. Recent activity: the last 10 reviews (feedback by the oncologist who ran the prediction)
@@ -360,7 +376,8 @@ require __DIR__ . '/../../includes/header.php';
     <!-- 3. Review status for each model version -->
     <section class="card" aria-labelledby="pipeline-heading">
         <div class="card-header">
-            <h2 id="pipeline-heading">Where predictions are</h2>
+            <h2 id="pipeline-heading">Prediction timeline</h2>
+            <span class="muted small-text">Review stage, per model version</span>
         </div>
 
         <div id="chart-pipeline" class="chart-slot" role="img"
@@ -506,11 +523,12 @@ require __DIR__ . '/../../includes/header.php';
         <p class="muted">Select at least one gene.</p>
         <?php endif; ?>
     </div>
-    <!-- Shape: {"groups":[{"group":"breast_gyn","label":"..."}...],"genes":{"TP53":{"breast_gyn":120,...}}} -->
+    <!-- Shape: {"groups":[{"group":"breast_gyn","label":"..."}...],"genes":{"TP53":{"breast_gyn":120,...}},"group_patients":{"breast_gyn":465,...}} -->
     <script type="application/json" id="chart-genes-data"><?= json_encode(
         [
             'groups' => array_map(fn($key) => ['group' => $key, 'label' => CANCER_GROUPS[$key][0]], array_keys(CANCER_GROUPS)),
             'genes'  => $geneCounts,
+            'group_patients' => $groupPatients,
         ],
         JSON_HEX_TAG | JSON_HEX_AMP
     ) ?></script>
@@ -605,7 +623,7 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= e(ucfirst($p['sex'])) ?></td>
                     <td><?= cancer_chip($types[(int)$p['cancer_type_id']] ?? null) ?></td>
                     <td><?= $p['stage'] && $p['stage'] !== 'unknown' ? e($p['stage']) : '<span class="muted">Not recorded</span>' ?></td>
-                    <td><?= e(ucfirst($p['status'] ?? '')) ?></td>
+                    <td><?= dx_status_chip($p['status'] ?? null) ?></td>
                     <td class="num"><?= number_format($p['mutations'] ?? 0) ?></td>
                     <td>
                         <?php if ($latest): ?>
@@ -705,7 +723,7 @@ require __DIR__ . '/../../includes/header.php';
                                    <?= $isSelected ? 'aria-current="true"' : '' ?>><?= e(variant_name($m)) ?></a>
                             </td>
                             <td><span class="gene"><?= e($m['gene_symbol']) ?></span></td>
-                            <td><span class="chip impact-<?= e(mutation_impact($m['mutation_type'])) ?>"><?= e(mutation_label($m['mutation_type'])) ?></span></td>
+                            <td><?= mutation_chip($m['mutation_type']) ?></td>
                             <td class="num"><?= $m['allele_frequency'] === null ? '—' : e(number_format((float)$m['allele_frequency'], 2)) ?></td>
                             <td><?= patient_link((int)$m['patient_id']) ?></td>
                         </tr>

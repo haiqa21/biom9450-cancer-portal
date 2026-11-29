@@ -25,6 +25,7 @@ $currentUser = research_require_login();       // also connects: $pdo
 $pageTitle  = 'Model performance';
 $activePage = 'model-performance';
 $pageStyles = ['model-performance.css'];
+$pageScripts = ['research-charts.js'];      // draws the charts from the chart-*-data blocks
 
 const FEW_CASES = 10;      // fewer predictions than this for a type: shown, but marked "few cases"
 const CONFIDENCE_BANDS = [[0, 50], [50, 60], [60, 70], [70, 80], [80, 90], [90, 101]];
@@ -108,14 +109,15 @@ $versionRatings = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
 // ---------------------------------------------------------------------------
 // Confidence bands for the chosen version
 // ---------------------------------------------------------------------------
-$stmt = $pdo->prepare("SELECT FLOOR(pv.top_probability * 100) AS pct, pv.correct $base AND pv.model_used = ?");
+$stmt = $pdo->prepare("SELECT FLOOR(pv.top_probability * 100) AS pct, pv.top_probability, pv.correct $base AND pv.model_used = ?");
 $stmt->execute(array_merge($params, [$version]));
-$bands = array_map(fn($b) => ['from' => $b[0], 'to' => min($b[1], 100), 'n' => 0, 'correct' => 0], CONFIDENCE_BANDS);
+$bands = array_map(fn($b) => ['from' => $b[0], 'to' => min($b[1], 100), 'n' => 0, 'correct' => 0, 'confidence' => 0.0], CONFIDENCE_BANDS);
 foreach ($stmt as $row) {
     foreach (CONFIDENCE_BANDS as $i => [$lo, $hi]) {
         if ($row['pct'] >= $lo && $row['pct'] < $hi) {
             $bands[$i]['n']++;
             $bands[$i]['correct'] += (int)$row['correct'];
+            $bands[$i]['confidence'] += (float)$row['top_probability'];   // for the band's average confidence
             break;
         }
     }
@@ -255,13 +257,16 @@ require __DIR__ . '/../../includes/header.php';
     </div>
     <!-- Shape: {"groups":[{"group":"breast_gyn","label":"..."},...],"cells":[[...8 counts...], ...]}
          rows = diagnosis group, columns = call group, same order as groups;
-         "types" adds the full 33 x 33 counts for a drill-down: rows = diagnosis, columns = call -->
+         "types" adds the full 33 x 33 counts for a drill-down: rows = diagnosis, columns = call,
+         with each type's id and organ group; "link" opens the matching predictions (+ &dx=&cancer=) -->
     <script type="application/json" id="chart-confusion-data"><?= json_encode(
         [
             'groups' => array_map(fn($k) => ['group' => $k, 'label' => CANCER_GROUPS[$k][0]], $groupKeys),
             'cells'  => array_values(array_map('array_values', $groupCells)),
             'types'  => [
                 'codes'  => array_values(array_map(fn($t) => $t['code'], $types)),
+                'ids'    => array_values(array_map(fn($t) => $t['id'], $types)),
+                'groups' => array_values(array_map(fn($t) => $t['group'], $types)),
                 'counts' => (function () use ($types, $pairs) {
                     $index = array_flip(array_keys($types));
                     $grid = array_fill(0, count($types), array_fill(0, count($types), 0));
@@ -271,6 +276,8 @@ require __DIR__ . '/../../includes/header.php';
                     return $grid;
                 })(),
             ],
+            // base link to the matching predictions; the chart adds &dx=<id>&cancer=<id>
+            'link'   => 'research-predictions.php?' . http_build_query(['tab' => 'all', 'version' => $version]),
         ],
         JSON_HEX_TAG | JSON_HEX_AMP
     ) ?></script>
@@ -389,11 +396,13 @@ require __DIR__ . '/../../includes/header.php';
                 </table>
             </div>
         </div>
-        <!-- Shape: {"model":"expression-v2","types":[{"type":"BRCA","name":"...","group":"breast_gyn","n":223,"model_pct":97.3}, ...]} -->
+        <!-- Shape: {"model":"expression-v2","link":"research-predictions.php?...","types":[{"id":3,"type":"BRCA","name":"...","group":"breast_gyn","n":223,"model_pct":97.3}, ...]} -->
         <script type="application/json" id="chart-type-accuracy-data"><?= json_encode(
             [
                 'model' => $version,
+                'link'  => 'research-predictions.php?' . http_build_query(['tab' => 'all', 'version' => $version]),
                 'types' => array_values(array_map(fn($id, $t) => [
+                    'id'        => $id,
                     'type'      => $types[$id]['code'],
                     'name'      => $types[$id]['name'],
                     'group'     => $types[$id]['group'],
@@ -436,11 +445,12 @@ require __DIR__ . '/../../includes/header.php';
                     </table>
                 </div>
             </div>
-            <!-- Shape: {"bands":[{"from":50,"to":60,"n":40,"correct_pct":52.5}, ...]}; n < 5 drawn hatched -->
+            <!-- Shape: {"bands":[{"from":50,"to":60,"n":40,"correct_pct":52.5,"mean_conf":55.1}, ...]}; n < 5 drawn hatched -->
             <script type="application/json" id="chart-calibration-data"><?= json_encode(
                 ['bands' => array_map(fn($b) => [
                     'from' => $b['from'], 'to' => $b['to'], 'n' => $b['n'],
                     'correct_pct' => $b['n'] ? round($b['correct'] / $b['n'] * 100, 1) : null,
+                    'mean_conf'   => $b['n'] ? round($b['confidence'] / $b['n'] * 100, 1) : null,
                 ], $bands)],
                 JSON_HEX_TAG | JSON_HEX_AMP
             ) ?></script>

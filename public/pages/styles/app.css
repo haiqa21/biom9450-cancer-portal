@@ -611,9 +611,28 @@ td.empty {
 .mark-yes { color: var(--success); font-weight: 700; }
 .mark-no  { color: var(--impact-high); font-weight: 700; }
 
-/* Ratings bar: one segment per rating 1-5, width = how many reviews gave it.
-   Red for 1-2, amber for 3, green for 4-5 (lighter for the lower of each pair);
-   the counts beside it always give the numbers, so colour is never the only signal. */
+/* ---------- ratings: one colour per score, red (0) to green (5) ---------- */
+/* Ratings are stored 1-5; 0 is in the scale so a rounded average can't fall off it.
+   Each step has a solid fill (bars, chart marks) and a tint for chips; chips always
+   print the number, so colour is never the only signal. */
+:root {
+    /* fill (bars, chart marks)   text on the chip         chip background */
+    --rating-0: #C62828;  --rating-0-text: #9F1D1D;  --rating-0-bg: #FBE7E7;
+    --rating-1: #E8590C;  --rating-1-text: #A93C06;  --rating-1-bg: #FDECE1;
+    --rating-2: #F59F00;  --rating-2-text: #8F5300;  --rating-2-bg: #FEF2DA;
+    --rating-3: #CDB000;  --rating-3-text: #6E5E00;  --rating-3-bg: #FAF6D6;
+    --rating-4: #74B816;  --rating-4-text: #3F6E0B;  --rating-4-bg: #EEF7E0;
+    --rating-5: #2B8A3E;  --rating-5-text: #1D6630;  --rating-5-bg: #E2F3E6;
+}
+
+.rating-chip-0 { background: var(--rating-0-bg); border-color: transparent; color: var(--rating-0-text); }
+.rating-chip-1 { background: var(--rating-1-bg); border-color: transparent; color: var(--rating-1-text); }
+.rating-chip-2 { background: var(--rating-2-bg); border-color: transparent; color: var(--rating-2-text); }
+.rating-chip-3 { background: var(--rating-3-bg); border-color: transparent; color: var(--rating-3-text); }
+.rating-chip-4 { background: var(--rating-4-bg); border-color: transparent; color: var(--rating-4-text); }
+.rating-chip-5 { background: var(--rating-5-bg); border-color: transparent; color: var(--rating-5-text); }
+
+/* Ratings bar: one segment per rating, width = how many reviews gave it */
 .rating-bar {
     display: flex;
     gap: 2px;
@@ -621,11 +640,12 @@ td.empty {
 }
 
 .rating-seg { display: block; height: 100%; }
-.rating-1 { background: var(--impact-high); }
-.rating-2 { background: var(--impact-high); opacity: 0.55; }
-.rating-3 { background: var(--warning); opacity: 0.7; }
-.rating-4 { background: var(--success); opacity: 0.6; }
-.rating-5 { background: var(--success); }
+.rating-0 { background: var(--rating-0); }
+.rating-1 { background: var(--rating-1); }
+.rating-2 { background: var(--rating-2); }
+.rating-3 { background: var(--rating-3); }
+.rating-4 { background: var(--rating-4); }
+.rating-5 { background: var(--rating-5); }
 
 /* Comments in tables wrap instead of widening the table */
 .comment-cell {
@@ -634,3 +654,128 @@ td.empty {
     max-width: 280px;
     color: var(--text-body);
 }
+
+/* ---------- diagnosis status chips (active / remission) ---------- */
+/* Distinct from the review-status chips (amber "Awaiting review", blue "Reviewed"). */
+.dx-active    { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.dx-remission { background: var(--success-bg);  border-color: transparent; color: var(--success); }
+
+/* ---------- mutation type chips: one colour per type ---------- */
+/* 16 MAF types, each with its own colour. Hues run warm to cool with severity
+   (high-impact types reds and pinks, moderate ambers and olives, silent blue,
+   non-coding teals, violets and greys), so the colour still hints at impact.
+   The type is always written on the chip, and its impact level is in the hover text. */
+.mt { border-color: transparent; color: var(--mt); background: color-mix(in srgb, var(--mt) 11%, white); }
+.mt-nonsense_mutation      { --mt: #B42318; }
+.mt-frame_shift_del        { --mt: #C4320A; }
+.mt-frame_shift_ins        { --mt: #A0410D; }
+.mt-splice_site            { --mt: #B0189A; }
+.mt-translation_start_site { --mt: #C4335F; }
+.mt-nonstop_mutation       { --mt: #7B2FBF; }
+.mt-missense_mutation      { --mt: #9A5B00; }
+.mt-in_frame_del           { --mt: #6F6500; }
+.mt-in_frame_ins           { --mt: #4D7C0F; }
+.mt-silent                 { --mt: #22629C; }
+.mt-5utr                   { --mt: #0E7490; }
+.mt-3utr                   { --mt: #107569; }
+.mt-5flank                 { --mt: #3E4784; }
+.mt-3flank                 { --mt: #5925DC; }
+.mt-intron                 { --mt: #5E6E7E; }
+.mt-rna                    { --mt: #7A5236; }
+.mt-other                  { --mt: #475467; }
+
+/* ---------- review-stage fills used by charts (match the status chips) ---------- */
+:root {
+    --status-pending-fill:  #E9A23B;
+    --status-reviewed-fill: #22629C;
+    --primary-muted:        #8DB9C8;
+}
+
+/* ---------- charts drawn by js/research-charts.js ---------- */
+.viz { min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-x: auto; }   /* a chart too wide for a phone scrolls inside its card */
+.viz-svg { display: block; max-width: 100%; overflow: visible; }
+.viz-svg text { font-variant-numeric: tabular-nums; }
+.viz-hit, .viz-cell { cursor: default; }
+.viz-link .viz-hit, .viz-link .viz-cell { cursor: pointer; }
+.viz-link:focus { outline: none; }
+.viz-link:focus-visible .viz-hit,
+.viz-link:focus-visible .viz-cell { stroke: var(--primary); stroke-width: 2; }
+.viz-cell:hover { stroke: var(--text-heading); stroke-width: 1.5; }
+
+.viz-note, .viz-axis-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.viz-axis-note { font-weight: 500; color: var(--text-body); }
+
+.viz-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--text-body);
+}
+.viz-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.viz-swatch { width: 12px; height: 12px; border-radius: 3px; background: var(--sw); }
+.viz-swatch-dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--sw); width: 16px; }
+
+.viz-ramp { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.viz-ramp-bar { width: 140px; height: 8px; border-radius: 4px; }
+
+.viz-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-alt);
+}
+.viz-toggle button {
+    border: 0;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+    color: var(--text-body);
+    cursor: pointer;
+}
+.viz-toggle button:hover { background: var(--surface); }
+.viz-toggle button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--text-heading);
+    box-shadow: 0 1px 2px rgba(15, 27, 42, 0.12);
+}
+.viz-toggle button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.viz-tip {
+    position: fixed;
+    z-index: 1000;
+    max-width: 280px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 6px 20px rgba(15, 27, 42, 0.14);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-body);
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+}
+.viz-tip-title { font-weight: 600; color: var(--text-heading); }
+
+/* The original HTML version of each chart, kept one click away */
+.viz-table { margin-top: 8px; }
+.viz-table > summary {
+    width: fit-content;
+    font-size: 12px;
+    color: var(--primary);
+    cursor: pointer;
+}
+.viz-table[open] > summary { margin-bottom: 8px; }
