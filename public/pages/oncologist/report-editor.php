@@ -353,7 +353,8 @@ try {
 
     <title>Report Editor | CancerInsight</title>
 
-    <link rel="stylesheet" href="../style/app.css">
+    <link rel="stylesheet" href="../styles/palette.css">
+    <link rel="stylesheet" href="../styles/app.css">
 </head>
 
 <body>

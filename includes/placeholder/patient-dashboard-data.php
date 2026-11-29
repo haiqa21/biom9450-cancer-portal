@@ -37,7 +37,7 @@ return [
         ['gene_symbol' => 'ENSG00000134640', 'chromosome' => '11', 'genomic_position' => 92704677, 'original_allele' => 'C', 'altered_allele' => 'T', 'mutation_type' => 'intron', 'clinical_significance' => 'unknown', 'allele_frequency' => '0.4442', 'sample_code' => 'CI-001071_tumour_20240708'],
         ['gene_symbol' => 'ESR1', 'chromosome' => '6', 'genomic_position' => 152185965, 'original_allele' => 'T', 'altered_allele' => 'C', 'mutation_type' => 'intron', 'clinical_significance' => 'unknown', 'allele_frequency' => '0.1861', 'sample_code' => 'CI-001071_tumour_20240708'],
     ],
-    'ai_settings' => ['ai_data_consent' => false, 'ai_report_consent' => false],
+    'ai_settings' => ['ai_processing' => false, 'ai_report' => false],
     'appointments' => [
         ['appointment_id' => 1, 'appointment_date' => '2026-12-03', 'appointment_time' => '10:30:00', 'appointment_type' => 'Results review', 'location' => 'Sydney Oncology Clinic, Room 4', 'status' => 'confirmed', 'prof_first' => 'Sarah', 'prof_last' => 'Chen'],
         ['appointment_id' => 2, 'appointment_date' => '2026-12-09', 'appointment_time' => null, 'appointment_type' => 'Follow-up', 'location' => null, 'status' => 'requested', 'prof_first' => null, 'prof_last' => null],
