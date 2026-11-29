@@ -26,17 +26,20 @@
  *
  * WHAT IT CHANGES
  *   The feedback test saves one feedback row as the researcher and then deletes it again.
+ *   The workflow test adds one assessment, one report and a few consent rows, then deletes them.
  *   Opening pages writes audit_logs rows; the run deletes the ones it created at the end.
  *   Nothing else is written.
  *
  * SECTIONS
  *   1. Helper functions          (includes/research.php, no database needed)
- *   2. Database and shared query (data loaded, PREDICTION_SQL gives one sensible row per prediction)
+ *   2. Database and shared query (data loaded, prediction_sql() gives one sensible row per prediction)
  *   3. Access control            (signed out / oncologist / wrong method are turned away)
  *   4. Every page loads          (200, no PHP errors, chart data is valid JSON, charts script loaded)
  *   5. Pages agree with the DB   (tiles and chart data match direct queries)
  *   6. Bad input                 (unknown ids, invalid filters, injection-like text, huge page numbers)
  *   7. Feedback form             (CSRF, validation, save, update, shows in My feedback, cleanup)
+ *   8. Oncologist workflow and consent  (doctor's assessment -> report draft -> released, and
+ *                                patients who say no to research or AI are hidden; uses temporary rows)
  */
 
 declare(strict_types=1);
@@ -194,7 +197,9 @@ function chart_data(string $body, string $page): array
     $charts = [];
     preg_match_all('/<div id="(chart-[a-z0-9-]+)"[^>]*class="[^"]*chart-slot/', $body, $slots);
     foreach ($slots[1] as $id) {
-        if (!preg_match('/<script type="application\/json" id="' . preg_quote($id, '/') . '-data">(.*?)<\/script>/s', $body, $m)) {
+        // Wakana's test-results charts (chart-test-*) share one data block, chart-test-data
+        $dataId = str_starts_with($id, 'chart-test-') ? 'chart-test' : $id;
+        if (!preg_match('/<script type="application\/json" id="' . preg_quote($dataId, '/') . '-data">(.*?)<\/script>/s', $body, $m)) {
             throw new CheckFailed("$page: chart slot #$id has no #$id-data block");
         }
         $data = json_decode($m[1], true);
@@ -236,10 +241,13 @@ function tile_value(string $body, string $label): ?float
 // ===========================================================================
 section('1. Helper functions');
 
-check('every one of the 33 TCGA codes belongs to exactly one organ group', function () {
+check('every cancer type code belongs to exactly one organ group', function () {
     $codes = array_merge(...array_map(fn($g) => $g[1], array_values(CANCER_GROUPS)));
-    same(33, count($codes), 'number of codes in CANCER_GROUPS');
-    same(33, count(array_unique($codes)), 'number of distinct codes');
+    same(count($codes), count(array_unique($codes)), 'codes listed in more than one group');
+    ok(count($codes) >= 33, 'the 33 TCGA codes are missing');
+    foreach (['Breast', 'Colorectal', 'Melanoma', 'Glioma', 'Thyroid', 'Kidney'] as $name) {   // ml/model.json types
+        ok(cancer_group($name) !== 'other', "$name (logistic-regression model type) has no organ group");
+    }
     same('breast_gyn', cancer_group('BRCA'), 'group of BRCA');
     same('brain', cancer_group('GBM'), 'group of GBM');
     same('other', cancer_group('NOPE'), 'group of an unknown code');
@@ -282,9 +290,11 @@ check('mutation_chip() gives all 16 mutation types different colour classes', fu
     }
 });
 
-check('status chips: review statuses and diagnosis statuses all look different', function () {
-    contains(status_chip(false), 'status-pending_review', 'awaiting review chip');
-    contains(status_chip(true), 'status-reviewed', 'reviewed chip');
+check('status chips: report stages and diagnosis statuses all look different', function () {
+    contains(status_chip('pending'), 'status-pending_review', 'awaiting report chip');
+    contains(status_chip('draft'), 'status-report_draft', 'report draft chip');
+    contains(status_chip('released'), 'status-released', 'report released chip');
+    contains(status_chip('released'), 'Report released', 'chip text');
     contains(dx_status_chip('active'), 'dx-active', 'active chip');
     contains(dx_status_chip('remission'), 'dx-remission', 'remission chip');
     contains(dx_status_chip(null), '—', 'missing status');
@@ -354,19 +364,19 @@ check('every prediction has one probability per cancer type, adding up to 1', fu
     same(0, $count('SELECT COUNT(*) FROM prediction_results WHERE prediction_probability < 0 OR prediction_probability > 1'), 'probabilities outside 0-1');
 });
 
-check('PREDICTION_SQL returns exactly one row per prediction', function () use ($count) {
-    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv'), 'rows');
-    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(DISTINCT prediction_id) FROM (' . PREDICTION_SQL . ') pv'), 'distinct prediction ids');
+check('prediction_sql() returns exactly one row per prediction', function () use ($count) {
+    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv'), 'rows');
+    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(DISTINCT prediction_id) FROM (' . prediction_sql() . ') pv'), 'distinct prediction ids');
 });
 
-check('PREDICTION_SQL: the call is the highest probability, and "correct" matches the latest diagnosis', function () use ($pdo, $count) {
-    same(0, $count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv
+check('prediction_sql(): the call is the highest probability, and "correct" matches the latest diagnosis', function () use ($pdo, $count) {
+    same(0, $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv
                     WHERE pv.top_probability < (SELECT MAX(prediction_probability) FROM prediction_results r WHERE r.prediction_id = pv.prediction_id)'),
          'predictions whose call is not the highest probability');
-    same(0, $count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv WHERE pv.correct NOT IN (0, 1)'), 'correct values other than 0/1/NULL');
-    same(0, $count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv WHERE pv.dx_type_id IS NULL AND pv.correct IS NOT NULL'), '"correct" set without a diagnosis');
+    same(0, $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.correct NOT IN (0, 1)'), 'correct values other than 0/1/NULL');
+    same(0, $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.dx_type_id IS NULL AND pv.correct IS NOT NULL'), '"correct" set without a diagnosis');
     // spot-check 20 predictions by hand
-    foreach ($pdo->query('SELECT * FROM (' . PREDICTION_SQL . ') pv ORDER BY pv.prediction_id LIMIT 20') as $p) {
+    foreach ($pdo->query('SELECT * FROM (' . prediction_sql() . ') pv ORDER BY pv.prediction_id LIMIT 20') as $p) {
         $stmt = $pdo->prepare('SELECT cancer_type_id FROM patient_diagnoses WHERE patient_id = ? ORDER BY date_of_diagnosis DESC, diagnosis_id DESC LIMIT 1');
         $stmt->execute([$p['patient_id']]);
         $dx = $stmt->fetchColumn();
@@ -377,9 +387,16 @@ check('PREDICTION_SQL: the call is the highest probability, and "correct" matche
     }
 });
 
-check('PREDICTION_SQL: "reviewed" means the doctor who ran it left feedback', function () use ($count) {
-    same($count('SELECT COUNT(*) FROM predictions p WHERE EXISTS (SELECT 1 FROM feedback f WHERE f.prediction_id = p.prediction_id AND f.user_id = p.user_id)'),
-         $count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv WHERE pv.reviewed = 1'), 'reviewed predictions');
+check('prediction_sql(): the report stage and "reviewed" follow the reports linked to each prediction', function () use ($count, $pdo) {
+    same(0, $count("SELECT COUNT(*) FROM (" . prediction_sql() . ") pv WHERE pv.status NOT IN ('pending', 'draft', 'released')"), 'unknown stages');
+    same(0, $count("SELECT COUNT(*) FROM (" . prediction_sql() . ") pv WHERE pv.reviewed <> (pv.status = 'released')"), '"reviewed" out of step with the stage');
+    if (table_exists($pdo, 'oncologist_reports')) {
+        same($count("SELECT COUNT(DISTINCT prediction_id) FROM oncologist_reports WHERE report_status = 'released' AND prediction_id IS NOT NULL"
+                    . visible_patients_sql($pdo, 'patient_id')),
+             $count("SELECT COUNT(*) FROM (" . prediction_sql() . ") pv WHERE pv.status = 'released'"), 'predictions with a released report');
+    } else {
+        same(0, $count("SELECT COUNT(*) FROM (" . prediction_sql() . ") pv WHERE pv.status <> 'pending'"), 'stages without a reports table');
+    }
 });
 
 check('every prediction was run by an oncologist', function () use ($count) {
@@ -435,6 +452,7 @@ $pages = [
     'research-predictions.php'                             => ['Predictions', []],
     "research-prediction.php?id={$ids['prediction']}"      => ['Patient ', ['chart-probabilities']],
     'model-performance.php'                                => ['Model performance', ['chart-confusion', 'chart-version-accuracy', 'chart-type-accuracy', 'chart-calibration']],
+    // (model-performance.php also has Wakana's chart-test-* slots when ml/model_metrics.json exists)
     'my-feedback.php'                                      => ['My feedback', []],
 ];
 
@@ -526,6 +544,9 @@ check('the chart script and stylesheet are served', function () use ($browser) {
               'chart-version-accuracy', 'chart-type-accuracy', 'chart-calibration'] as $id) {
         contains($js['body'], "'$id'", "research-charts.js draws #$id");
     }
+    foreach (['chart-prediction-genes', 'chart-doctor-vs-model'] as $id) {
+        contains($js['body'], "'$id'", "research-charts.js draws #$id");
+    }
     $css = $browser->get('styles/app.css');
     same(200, $css['status'], 'app.css status');
     contains($css['body'], '.viz-tip', 'chart styles in app.css');
@@ -565,18 +586,18 @@ section('5. Pages agree with the database');
 
 $latestModel = model_versions($pdo)[0] ?? null;
 
-check('dashboard tiles: patients, samples and review counts', function () use ($bodies, $count) {
+check('dashboard tiles: patients, samples and report counts', function () use ($bodies, $count, $pdo) {
     $page = $bodies['researcher-dashboard.php'];
-    same((float)$count('SELECT COUNT(*) FROM patients'), tile_value($page, 'Patients'), 'Patients tile');
-    same((float)$count('SELECT COUNT(*) FROM samples'), tile_value($page, 'Samples'), 'Samples tile');
-    same((float)$count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv WHERE pv.reviewed = 0'), tile_value($page, 'awaiting review'), 'Awaiting review tile');
-    same((float)$count('SELECT COUNT(*) FROM (' . PREDICTION_SQL . ') pv WHERE pv.reviewed = 1'), tile_value($page, 'Reviewed by'), 'Reviewed tile');
+    same((float)$count('SELECT COUNT(*) FROM patients p' . visible_patients_sql($pdo, 'p.patient_id', ' WHERE ')), tile_value($page, 'Patients'), 'Patients tile');
+    same((float)$count('SELECT COUNT(*) FROM samples s' . visible_patients_sql($pdo, 's.patient_id', ' WHERE ')), tile_value($page, 'Samples'), 'Samples tile');
+    same((float)$count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.reviewed = 0'), tile_value($page, 'without a released report'), 'Awaiting report tile');
+    same((float)$count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.reviewed = 1'), tile_value($page, 'Report released'), 'Report released tile');
 });
 
-check('dashboard: Prediction timeline counts per model add up to all predictions', function () use ($charts, $count) {
+check('dashboard: Prediction timeline counts per model add up to all visible predictions', function () use ($charts, $count) {
     $models = $charts['researcher-dashboard.php']['chart-pipeline']['models'];
-    $total = array_sum(array_map(fn($m) => $m['pending'] + $m['reviewed'], $models));
-    same($count('SELECT COUNT(*) FROM predictions'), $total, 'pending + reviewed');
+    $total = array_sum(array_map(fn($m) => $m['pending'] + $m['draft'] + $m['released'], $models));
+    same($count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv'), $total, 'awaiting + draft + released');
     same($count('SELECT COUNT(DISTINCT model_used) FROM predictions'), count($models), 'model versions');
 });
 
@@ -584,7 +605,7 @@ check('dashboard: organ-group accuracy matches the latest model', function () us
     $data = $charts['researcher-dashboard.php']['chart-group-accuracy'];
     same($latestModel, $data['model'], 'model');
     same(8, count($data['groups']), 'groups');
-    $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . PREDICTION_SQL . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
+    $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . prediction_sql() . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
     $stmt->execute([$latestModel]);
     [$n, $acc] = $stmt->fetch(PDO::FETCH_NUM);
     same((int)$n, array_sum(array_column($data['groups'], 'n')), 'patients across groups');
@@ -660,20 +681,20 @@ check('prediction page: probabilities cover every type, add to 100% and are high
     rsort($sorted);
     same($sorted, $values, 'order');
     same(33, count($data['meta']), 'names and groups for every type');
-    $stmt = $pdo->prepare('SELECT ct.cancer_name FROM (' . PREDICTION_SQL . ' WHERE p.prediction_id = ?) pv JOIN cancer_types ct ON ct.cancer_type_id = pv.top_type_id');
+    $stmt = $pdo->prepare('SELECT ct.cancer_name FROM (' . prediction_sql() . ' WHERE p.prediction_id = ?) pv JOIN cancer_types ct ON ct.cancer_type_id = pv.top_type_id');
     $stmt->execute([$ids['prediction']]);
     same($stmt->fetchColumn(), $data['cancer_types'][0], 'model call');
 });
 
 check('model performance: accuracy, balanced accuracy and counts match the database', function () use ($bodies, $charts, $pdo, $latestModel) {
     $page = $bodies['model-performance.php'];
-    $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . PREDICTION_SQL . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
+    $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . prediction_sql() . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
     $stmt->execute([$latestModel]);
     [$n, $acc] = $stmt->fetch(PDO::FETCH_NUM);
     near(round((float)$acc * 100, 1), (float)tile_value($page, 'Accuracy'), 0.05, 'Accuracy tile (%)');
     same((float)$n, tile_value($page, 'Predictions counted'), 'Predictions counted tile');
 
-    $stmt = $pdo->prepare('SELECT AVG(acc) FROM (SELECT AVG(correct) AS acc FROM (' . PREDICTION_SQL . ') pv
+    $stmt = $pdo->prepare('SELECT AVG(acc) FROM (SELECT AVG(correct) AS acc FROM (' . prediction_sql() . ') pv
                            WHERE model_used = ? AND dx_type_id IS NOT NULL GROUP BY dx_type_id) per_type');
     $stmt->execute([$latestModel]);
     near(round((float)$stmt->fetchColumn() * 100, 1), (float)tile_value($page, 'Balanced accuracy'), 0.05, 'Balanced accuracy tile (%)');
@@ -693,7 +714,7 @@ check('model performance: accuracy, balanced accuracy and counts match the datab
         }
     }
     foreach ($c['chart-version-accuracy']['versions'] as $v) {
-        $stmt = $pdo->prepare('SELECT AVG(correct) FROM (' . PREDICTION_SQL . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
+        $stmt = $pdo->prepare('SELECT AVG(correct) FROM (' . prediction_sql() . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
         $stmt->execute([$v['model']]);
         near(round((float)$stmt->fetchColumn() * 100, 1), (float)$v['accuracy_pct'], 0.05, "accuracy of {$v['model']} (%)");
     }
@@ -702,7 +723,7 @@ check('model performance: accuracy, balanced accuracy and counts match the datab
 check('predictions page: the "All" tab lists every prediction', function () use ($browser, $count) {
     $r = $browser->get('research-predictions.php?tab=all');
     no_php_errors($r['body'], 'research-predictions.php?tab=all');
-    contains($r['body'], 'of ' . number_format($count('SELECT COUNT(*) FROM predictions')) . ' predictions', 'pager total');
+    contains($r['body'], 'of ' . number_format($count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv')) . ' predictions', 'pager total');
 });
 
 // ===========================================================================
@@ -787,7 +808,7 @@ $feedbackPrediction = (int)$pdo->query('SELECT p.prediction_id FROM predictions 
                                         ORDER BY p.prediction_id LIMIT 1')->fetchColumn();
 $auditStart = (int)$pdo->query('SELECT COALESCE(MAX(log_id), 0) FROM audit_logs')->fetchColumn();
 $myRows = fn() => $pdo->query("SELECT feedback_rating, comments FROM feedback WHERE prediction_id = $feedbackPrediction AND user_id = {$ids['researcher']}")->fetchAll();
-$reviewedBefore = (int)$pdo->query('SELECT reviewed FROM (' . PREDICTION_SQL . " WHERE p.prediction_id = $feedbackPrediction) pv")->fetchColumn();
+$reviewedBefore = (int)$pdo->query('SELECT reviewed FROM (' . prediction_sql() . " WHERE p.prediction_id = $feedbackPrediction) pv")->fetchColumn();
 
 try {
     check('a form without the right CSRF token is not saved', function () use ($browser, $feedbackPrediction, $myRows) {
@@ -844,7 +865,7 @@ try {
     });
 
     check("a researcher's feedback doesn't count as the oncologist's review", function () use ($pdo, $feedbackPrediction, $reviewedBefore) {
-        same($reviewedBefore, (int)$pdo->query('SELECT reviewed FROM (' . PREDICTION_SQL . " WHERE p.prediction_id = $feedbackPrediction) pv")->fetchColumn(), 'reviewed flag');
+        same($reviewedBefore, (int)$pdo->query('SELECT reviewed FROM (' . prediction_sql() . " WHERE p.prediction_id = $feedbackPrediction) pv")->fetchColumn(), 'reviewed flag');
     });
 
     check('the saved feedback shows on My feedback', function () use ($browser, $feedbackPrediction) {
@@ -863,6 +884,137 @@ try {
     // Put the database back as it was
     $pdo->exec("DELETE FROM feedback WHERE prediction_id = $feedbackPrediction AND user_id = {$ids['researcher']}");
 }
+
+// ===========================================================================
+// 8. Oncologist workflow and consent
+// ===========================================================================
+section('8. Oncologist workflow and consent');
+
+if (!table_exists($pdo, 'clinician_assessments') || !table_exists($pdo, 'oncologist_reports') || !table_exists($pdo, 'patient_consents')) {
+    echo "  (skipped: run database/migrations/001_appointments_and_ai_consent.sql and 002_assessments_and_reports.sql\n";
+    echo "   to create clinician_assessments, oncologist_reports and patient_consents)\n";
+} else {
+    // A prediction of the newest model with no report yet, for a patient with a diagnosis
+    $stmt = $pdo->prepare("SELECT pv.prediction_id, pv.patient_id, pv.doctor_id, pv.top_type_id, pv.model_used
+                           FROM (" . prediction_sql() . ") pv
+                           WHERE pv.status = 'pending' AND pv.dx_type_id IS NOT NULL AND pv.assessment_id IS NULL AND pv.model_used = ?
+                           ORDER BY pv.prediction_id LIMIT 1");
+    $stmt->execute([$latestModel]);
+    $wf = $stmt->fetch();
+    $wfId = (int)$wf['prediction_id'];
+    $wfPatient = (int)$wf['patient_id'];
+    // the doctor's call: deliberately a different type from the model's, so they disagree
+    $doctorCall = (int)$pdo->query('SELECT cancer_type_id FROM cancer_types WHERE cancer_type_id <> ' . (int)$wf['top_type_id'] . ' ORDER BY cancer_type_id LIMIT 1')->fetchColumn();
+    $consentStart = (int)$pdo->query('SELECT COALESCE(MAX(consent_id), 0) FROM patient_consents')->fetchColumn();
+    $assessmentId = $reportId = 0;
+    $pipelineOf = function (Browser $b) use ($latestModel): array {
+        $models = chart_data($b->get('researcher-dashboard.php')['body'], 'dashboard')['chart-pipeline']['models'];
+        foreach ($models as $m) {
+            if ($m['model'] === $latestModel) {
+                return $m;
+            }
+        }
+        return [];
+    };
+    $before = $pipelineOf($browser);
+    $dashBefore = $browser->get('researcher-dashboard.php')['body'];
+    $allBefore = $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv');
+    $patientPredictions = $count('SELECT COUNT(*) FROM predictions WHERE patient_id = ?', [$wfPatient]);
+    $comparedBefore = (float)(tile_value($browser->get('model-performance.php?version=' . urlencode($latestModel))['body'], 'Predictions compared') ?? 0);
+
+    try {
+        check("the doctor's initial assessment shows next to the model's call", function () use ($pdo, $browser, $wf, $wfId, $wfPatient, $doctorCall, &$assessmentId, $latestModel, $comparedBefore) {
+            $pdo->prepare('INSERT INTO clinician_assessments (patient_id, user_id, cancer_type_id, assessment_reasoning, supporting_findings)
+                           VALUES (?, ?, ?, ?, ?)')
+                ->execute([$wfPatient, $wf['doctor_id'], $doctorCall, 'TEST reasoning: histology pattern', 'TEST findings']);
+            $assessmentId = (int)$pdo->lastInsertId();
+
+            $page = $browser->get("research-prediction.php?id=$wfId")['body'];
+            no_php_errors($page, 'prediction page with an assessment');
+            contains($page, 'TEST reasoning: histology pattern', 'reasoning on the prediction page');
+            contains($page, 'TEST findings', 'supporting findings on the prediction page');
+            $probs = chart_data($page, 'prediction page')['chart-probabilities'];
+            same($pdo->query("SELECT cancer_name FROM cancer_types WHERE cancer_type_id = $doctorCall")->fetchColumn(), $probs['doctor'], "doctor's call in the chart data");
+
+            contains($browser->get('research-predictions.php?tab=disagree')['body'], "research-prediction.php?id=$wfId#feedback-form", '"Doctor and model disagree" tab lists it');
+            $patient = $browser->get("research-patient.php?id=$wfPatient")['body'];
+            contains($patient, 'TEST reasoning: histology pattern', 'reasoning on the patient record');
+            $events = chart_data($patient, 'patient page')['chart-patient-timeline']['events'];
+            ok(in_array('assessment', array_column($events, 'type'), true), 'no assessment on the journey');
+            $compared = tile_value($browser->get('model-performance.php?version=' . urlencode($latestModel))['body'], 'Predictions compared');
+            same($comparedBefore + 1, (float)$compared, 'doctor vs model: predictions compared');
+        });
+
+        check('a report draft moves the prediction to "Report draft" but its text stays private', function () use ($pdo, $browser, $wf, $wfId, $wfPatient, &$assessmentId, &$reportId, $pipelineOf, $before) {
+            $pdo->prepare("INSERT INTO oncologist_reports (user_id, patient_id, assessment_id, prediction_id, report_title, report_summary, report_status)
+                           VALUES (?, ?, ?, ?, 'TEST report title', 'TEST draft text', 'draft')")
+                ->execute([$wf['doctor_id'], $wfPatient, $assessmentId, $wfId]);
+            $reportId = (int)$pdo->lastInsertId();
+
+            $page = $browser->get("research-prediction.php?id=$wfId")['body'];
+            no_php_errors($page, 'prediction page with a draft');
+            contains($page, 'status-report_draft', 'draft chip');
+            ok(!str_contains($page, 'TEST draft text'), 'the draft text is shown to researchers');
+            $patient = $browser->get("research-patient.php?id=$wfPatient")['body'];
+            contains($patient, '1 report draft in progress', 'draft counted on the patient record');
+            ok(!str_contains($patient, 'TEST draft text'), 'the draft text is shown on the patient record');
+            same(($before['draft'] ?? 0) + 1, $pipelineOf($browser)['draft'] ?? null, 'Prediction timeline: drafts');
+        });
+
+        check('releasing the report shows it to researchers and counts as released', function () use ($pdo, $browser, $wfId, $wfPatient, &$reportId, $pipelineOf, $before) {
+            $pdo->exec("UPDATE oncologist_reports SET report_status = 'released', report_summary = 'TEST released text', released_at = NOW() WHERE report_id = $reportId");
+
+            $page = $browser->get("research-prediction.php?id=$wfId")['body'];
+            contains($page, 'TEST released text', 'released report on the prediction page');
+            contains($page, 'status-released', 'released chip');
+            contains($browser->get("research-patient.php?id=$wfPatient")['body'], 'TEST released text', 'released report on the patient record');
+            contains($browser->get('research-predictions.php?tab=reviewed')['body'], "research-prediction.php?id=$wfId#feedback-form", '"Report released" tab lists it');
+            $now = $pipelineOf($browser);
+            same(($before['released'] ?? 0) + 1, $now['released'] ?? null, 'Prediction timeline: released');
+            same($before['draft'] ?? 0, $now['draft'] ?? null, 'Prediction timeline: drafts back to before');
+        });
+
+        // Consent. A fresh browser session each time is not needed: every page reads consent per request.
+        $token = hidden_input($browser->get("research-prediction.php?id=$wfId")['body'], 'csrf_token');
+
+        check('a patient who says no to research use disappears from every researcher page', function () use ($pdo, $browser, $wfId, $wfPatient, $token, $allBefore, $patientPredictions, $dashBefore) {
+            $pdo->prepare("INSERT INTO patient_consents (patient_id, consent_type, consent_status) VALUES (?, 'research', 'denied')")->execute([$wfPatient]);
+
+            same(404, $browser->get("research-patient.php?id=$wfPatient")['status'], 'patient record');
+            same(404, $browser->get("research-prediction.php?id=$wfId")['status'], 'prediction page');
+            $all = $browser->get('research-predictions.php?tab=all')['body'];
+            contains($all, 'of ' . number_format($allBefore - $patientPredictions) . ' predictions', 'predictions list total');
+            $dash = $browser->get('researcher-dashboard.php')['body'];
+            same(tile_value($dashBefore, 'Patients') - 1, tile_value($dash, 'Patients'), 'dashboard Patients tile');
+            ok(!str_contains($browser->get('researcher-dashboard.php?q=' . $wfPatient)['body'], "research-patient.php?id=$wfPatient\""), 'still in the patients table');
+            $r = $browser->post('feedback-save.php', ['prediction_id' => $wfId, 'csrf_token' => $token, 'rating' => 3, 'comment' => '']);
+            same(400, $r['status'], 'feedback on a hidden prediction');
+        });
+
+        check('the newest consent wins: saying yes again brings the patient back', function () use ($pdo, $browser, $wfPatient) {
+            $pdo->prepare("INSERT INTO patient_consents (patient_id, consent_type, consent_status) VALUES (?, 'research', 'granted')")->execute([$wfPatient]);
+            same(200, $browser->get("research-patient.php?id=$wfPatient")['status'], 'patient record');
+        });
+
+        check("withdrawing AI consent hides the patient's predictions but not their record", function () use ($pdo, $browser, $wfId, $wfPatient) {
+            $pdo->prepare("INSERT INTO patient_consents (patient_id, consent_type, consent_status) VALUES (?, 'ai_processing', 'denied')")->execute([$wfPatient]);
+            $patient = $browser->get("research-patient.php?id=$wfPatient");
+            same(200, $patient['status'], 'patient record');
+            contains($patient['body'], 'No predictions yet.', 'predictions table on the patient record');
+            same(404, $browser->get("research-prediction.php?id=$wfId")['status'], 'prediction page');
+        });
+    } finally {
+        // Put the database back as it was
+        $pdo->exec("DELETE FROM patient_consents WHERE consent_id > $consentStart AND patient_id = $wfPatient");
+        if ($reportId) {
+            $pdo->exec("DELETE FROM oncologist_reports WHERE report_id = $reportId");
+        }
+        if ($assessmentId) {
+            $pdo->exec("DELETE FROM clinician_assessments WHERE assessment_id = $assessmentId");
+        }
+    }
+}
+
 
 // ===========================================================================
 summary:

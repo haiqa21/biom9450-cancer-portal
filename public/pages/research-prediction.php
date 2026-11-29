@@ -5,11 +5,17 @@
  * and the researcher's own feedback form.
  *
  *   1. Header          "Patient 48 · Expression model v2" + status chip
- *   2. Stage cards     1 Recorded diagnosis · 2 Model's call · 3 Oncologist's review ·
- *                      4 The other model version's call for the same patient
+ *   2. Stage cards     the oncologist workflow, in order:
+ *                      1 Doctor's initial assessment (clinician_assessments, made before the model)
+ *                      2 Model's call (+ the other model version's call for the same patient)
+ *                      3 Final report (oncologist_reports: awaiting / draft / released; content only once released)
+ *                      4 Recorded diagnosis (what all three are checked against)
+ *      + notices       low confidence (below the model's threshold) and the model's limitations
  *   3. Probabilities   all 33 types, top 5 shown, diagnosis marked -> #chart-probabilities
- *   4. Mutations used  for the mutation model: the patient's mutations in the model's genes
+ *   4. Mutations used  for the mutation models: the patient's mutations in the model's genes
  *                      (prediction_mutations); the expression model uses none
+ *      Genes behind the call  for the logistic-regression model (ml/model.json): the gene weights
+ *                      for the called type, the patient's own genes first -> #chart-prediction-genes
  *   5. Feedback        every entry, newest first, with the spread of ratings
  *   6. My feedback     rating 1-5 + comment (#feedback-form), posted to feedback-save.php
  */
@@ -35,7 +41,7 @@ $types = cancer_types($pdo);
 // ---------------------------------------------------------------------------
 $predictionId = (int)($_GET['id'] ?? 0);
 $stmt = $pdo->prepare("SELECT pv.*, pr.first_name, pr.last_name
-                       FROM (" . PREDICTION_SQL . " WHERE p.prediction_id = ?) pv
+                       FROM (" . prediction_sql() . " WHERE p.prediction_id = ?) pv
                        LEFT JOIN professionals pr ON pr.user_id = pv.doctor_id");
 $stmt->execute([$predictionId]);
 $prediction = $stmt->fetch();
@@ -76,14 +82,30 @@ $stmt = $pdo->prepare('SELECT cancer_type_id, date_of_diagnosis, stage FROM pati
 $stmt->execute([$patientId]);
 $diagnosis = $stmt->fetch();
 
-// The oncologist's review: feedback from the doctor who ran the prediction
-$stmt = $pdo->prepare('SELECT feedback_rating, comments, created_at FROM feedback
-                       WHERE prediction_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1');
-$stmt->execute([$predictionId, $prediction['doctor_id']]);
-$review = $stmt->fetch();
+// 1. The doctor's initial assessment (prediction_sql() picks which one: see includes/research.php)
+$assessment = null;
+if ($prediction['assessment_id']) {
+    $stmt = $pdo->prepare('SELECT ca.cancer_type_id, ca.assessment_reasoning, ca.supporting_findings, ca.created_at,
+                                  pr.user_id, pr.first_name, pr.last_name
+                           FROM clinician_assessments ca LEFT JOIN professionals pr ON pr.user_id = ca.user_id
+                           WHERE ca.assessment_id = ?');
+    $stmt->execute([$prediction['assessment_id']]);
+    $assessment = $stmt->fetch() ?: null;
+}
 
-// The other model version's latest run for the same patient
-$stmt = $pdo->prepare("SELECT pv.* FROM (" . PREDICTION_SQL . " WHERE p.patient_id = ? AND p.model_used <> ?) pv
+// 3. The final report linked to this prediction. Its text is shown only once released.
+$report = null;
+if ($prediction['report_id']) {
+    $stmt = $pdo->prepare('SELECT r.report_title, r.report_summary, r.report_status, r.created_at, r.released_at,
+                                  pr.first_name, pr.last_name
+                           FROM oncologist_reports r LEFT JOIN professionals pr ON pr.user_id = r.user_id
+                           WHERE r.report_id = ?');
+    $stmt->execute([$prediction['report_id']]);
+    $report = $stmt->fetch() ?: null;
+}
+
+// 2. The other model version's latest run for the same patient
+$stmt = $pdo->prepare("SELECT pv.* FROM (" . prediction_sql() . " WHERE p.patient_id = ? AND p.model_used <> ?) pv
                        ORDER BY pv.created_at DESC LIMIT 1");
 $stmt->execute([$patientId, $prediction['model_used']]);
 $other = $stmt->fetch();
@@ -98,6 +120,39 @@ $probabilities = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);      // type id => probab
 $shown = array_slice($probabilities, 0, TOP_PROBABILITIES, true);
 $rest = array_slice($probabilities, TOP_PROBABILITIES, null, true);
 $dxId = $diagnosis ? (int)$diagnosis['cancer_type_id'] : null;
+
+// Low-confidence flag and gene weights for the logistic-regression model that the oncologist
+// pages run (includes/predictor.php reads ml/model.json). Other models have no weights file,
+// so they get no flag and no weights card.
+$threshold = null;
+$geneWeights = [];
+if ($prediction['model_used'] === 'logreg-mutations-v1' && is_readable(__DIR__ . '/../../includes/predictor.php')) {
+    require_once __DIR__ . '/../../includes/predictor.php';
+    $model = load_model();
+    $topCode = $typeOf($prediction['top_type_id'])['code'] ?? null;
+    if ($model !== null && $topCode !== null && isset($model['weights'][$topCode])) {
+        $threshold = (float)($model['confidence_threshold'] ?? 0.6);
+        // the patient's genes that this prediction used
+        $stmt = $pdo->prepare('SELECT DISTINCT g.gene_symbol FROM prediction_mutations pmu
+                               JOIN mutations m ON m.mutation_id = pmu.mutation_id
+                               JOIN genes g ON g.gene_id = m.gene_id WHERE pmu.prediction_id = ?');
+        $stmt->execute([$predictionId]);
+        $inSample = array_fill_keys($stmt->fetchAll(PDO::FETCH_COLUMN), true);
+        // genes that push towards the called type, strongest first: the patient's own first, 10 in all
+        $weights = array_combine($model['genes'], $model['weights'][$topCode]);
+        arsort($weights);
+        $mine = $others = [];
+        foreach ($weights as $gene => $weight) {
+            if ($weight <= 0) {
+                break;
+            }
+            $row = ['gene' => $gene, 'weight' => round((float)$weight, 3), 'in_sample' => isset($inSample[$gene])];
+            if ($row['in_sample']) { $mine[] = $row; } else { $others[] = $row; }
+        }
+        $geneWeights = array_slice(array_merge($mine, $others), 0, 10);
+    }
+}
+$uncertain = $threshold !== null && (float)$prediction['top_probability'] < $threshold;
 $dxRank = $dxId !== null ? array_search($dxId, array_keys($probabilities)) : false;
 
 // ---------------------------------------------------------------------------
@@ -154,10 +209,10 @@ $fieldError = fn(string $key): string => isset($errors[$key])
     : '';
 
 // Next prediction without my feedback (oldest first, so a queue can be worked through)
-$stmt = $pdo->prepare('SELECT p.prediction_id FROM predictions p
-                       WHERE p.prediction_id <> ? AND NOT EXISTS
-                             (SELECT 1 FROM feedback f WHERE f.prediction_id = p.prediction_id AND f.user_id = ?)
-                       ORDER BY p.created_at, p.prediction_id LIMIT 1');
+$stmt = $pdo->prepare('SELECT pv.prediction_id FROM (' . prediction_sql() . ') pv
+                       WHERE pv.prediction_id <> ? AND NOT EXISTS
+                             (SELECT 1 FROM feedback f WHERE f.prediction_id = pv.prediction_id AND f.user_id = ?)
+                       ORDER BY pv.created_at, pv.prediction_id LIMIT 1');
 $stmt->execute([$predictionId, $me]);
 $nextId = $stmt->fetchColumn();
 
@@ -181,7 +236,7 @@ require __DIR__ . '/../../includes/header.php';
     <div class="prediction-heading">
         <h1>Patient <?= $patientId ?> · <?= e(model_label($prediction['model_used'])) ?></h1>
         <div class="heading-chips">
-            <?= status_chip((bool)$prediction['reviewed']) ?>
+            <?= status_chip($prediction['status']) ?>
             <span class="chip">Run <?= e(format_date($prediction['created_at'])) ?></span>
         </div>
     </div>
@@ -191,11 +246,62 @@ require __DIR__ . '/../../includes/header.php';
 </div>
 
 <!-- ===================================================================
-     2. Stage cards (stack on a phone). A stage not reached yet is greyed out.
+     2. Stage cards, in workflow order (stack on a phone). A stage not reached yet is greyed out.
      =================================================================== -->
 <div class="stages">
-    <section class="stage" aria-labelledby="stage-1">
-        <h2 id="stage-1" class="stage-label">1 · Recorded diagnosis</h2>
+    <section class="stage<?= $assessment ? '' : ' stage-pending' ?>" aria-labelledby="stage-1">
+        <h2 id="stage-1" class="stage-label">1 · Doctor's initial assessment</h2>
+        <?php if ($assessment): ?>
+        <p class="stage-main"><?= cancer_chip($typeOf($assessment['cancer_type_id'])) ?></p>
+        <dl class="stage-details">
+            <div><dt>Matches the diagnosis</dt><dd><?= correct_mark($prediction['doctor_correct'] === null ? null : (bool)$prediction['doctor_correct']) ?></dd></div>
+            <div><dt>Agrees with the model</dt><dd><?= correct_mark((int)$assessment['cancer_type_id'] === (int)$prediction['top_type_id']) ?></dd></div>
+            <div><dt>Reasoning</dt><dd class="stage-text"><?= nl2br(e($assessment['assessment_reasoning'])) ?></dd></div>
+            <?php if ($assessment['supporting_findings']): ?>
+            <div><dt>Supporting findings</dt><dd class="stage-text"><?= nl2br(e($assessment['supporting_findings'])) ?></dd></div>
+            <?php endif; ?>
+            <div><dt>By</dt><dd><a href="research-doctor.php?id=<?= (int)$assessment['user_id'] ?>">Dr <?= e($assessment['first_name'] . ' ' . $assessment['last_name']) ?></a>, <?= e(format_date($assessment['created_at'])) ?></dd></div>
+        </dl>
+        <?php else: ?>
+        <p class="stage-main">Not recorded</p>
+        <p class="muted small-text">The doctor didn't record their own call before running the model.</p>
+        <?php endif; ?>
+    </section>
+
+    <section class="stage" aria-labelledby="stage-2">
+        <h2 id="stage-2" class="stage-label">2 · Model's call</h2>
+        <p class="stage-main"><?= cancer_chip($typeOf($prediction['top_type_id'])) ?> <span class="num"><?= pct($prediction['top_probability']) ?></span></p>
+        <dl class="stage-details">
+            <div><dt>Matches the diagnosis</dt><dd><?= correct_mark($prediction['correct'] === null ? null : (bool)$prediction['correct']) ?></dd></div>
+            <div><dt>Model</dt><dd><?= e(model_label($prediction['model_used'])) ?></dd></div>
+            <div><dt>Run by</dt><dd><?= $prediction['first_name'] ? '<a href="research-doctor.php?id=' . (int)$prediction['doctor_id'] . '">Dr ' . e($prediction['first_name'] . ' ' . $prediction['last_name']) . '</a>' : '—' ?></dd></div>
+            <?php if ($other): ?>
+            <div><dt>Other model</dt><dd><?= cancer_chip($typeOf($other['top_type_id'])) ?> <span class="num"><?= pct($other['top_probability']) ?></span>
+                <a href="research-prediction.php?id=<?= (int)$other['prediction_id'] ?>"><?= e(model_label($other['model_used'])) ?></a></dd></div>
+            <?php endif; ?>
+        </dl>
+    </section>
+
+    <section class="stage<?= $report && $report['report_status'] === 'released' ? '' : ' stage-pending' ?>" aria-labelledby="stage-3">
+        <h2 id="stage-3" class="stage-label">3 · Final report</h2>
+        <p class="stage-main"><?= status_chip($prediction['status']) ?></p>
+        <?php if ($report && $report['report_status'] === 'released'): ?>
+        <dl class="stage-details">
+            <div><dt>Title</dt><dd><?= e($report['report_title']) ?></dd></div>
+            <?php if ($report['report_summary']): ?>
+            <div><dt>Report</dt><dd class="stage-text"><?= nl2br(e($report['report_summary'])) ?></dd></div>
+            <?php endif; ?>
+            <div><dt>Released</dt><dd>Dr <?= e($report['first_name'] . ' ' . $report['last_name']) ?>, <?= e(format_date($report['released_at'] ?? $report['created_at'])) ?></dd></div>
+        </dl>
+        <?php elseif ($report): ?>
+        <p class="muted small-text">The doctor is drafting the report. It will show here once released to the patient.</p>
+        <?php else: ?>
+        <p class="muted small-text">No report has been written from this prediction yet.</p>
+        <?php endif; ?>
+    </section>
+
+    <section class="stage<?= $diagnosis ? '' : ' stage-pending' ?>" aria-labelledby="stage-4">
+        <h2 id="stage-4" class="stage-label">4 · Recorded diagnosis</h2>
         <?php if ($diagnosis): ?>
         <p class="stage-main"><?= cancer_chip($typeOf($diagnosis['cancer_type_id'])) ?></p>
         <dl class="stage-details">
@@ -207,46 +313,21 @@ require __DIR__ . '/../../includes/header.php';
         <p class="stage-main muted">None recorded</p>
         <?php endif; ?>
     </section>
-
-    <section class="stage" aria-labelledby="stage-2">
-        <h2 id="stage-2" class="stage-label">2 · Model's call</h2>
-        <p class="stage-main"><?= cancer_chip($typeOf($prediction['top_type_id'])) ?> <span class="num"><?= pct($prediction['top_probability']) ?></span></p>
-        <dl class="stage-details">
-            <div><dt>Matches the diagnosis</dt><dd><?= correct_mark($prediction['correct'] === null ? null : (bool)$prediction['correct']) ?></dd></div>
-            <div><dt>Model</dt><dd><?= e(model_label($prediction['model_used'])) ?></dd></div>
-            <div><dt>Run by</dt><dd><?= $prediction['first_name'] ? '<a href="research-doctor.php?id=' . (int)$prediction['doctor_id'] . '">Dr ' . e($prediction['first_name'] . ' ' . $prediction['last_name']) . '</a>' : '—' ?></dd></div>
-        </dl>
-    </section>
-
-    <section class="stage<?= $review ? '' : ' stage-pending' ?>" aria-labelledby="stage-3">
-        <h2 id="stage-3" class="stage-label">3 · Oncologist's review</h2>
-        <?php if ($review): ?>
-        <p class="stage-main"><?= rating_chip($review['feedback_rating']) ?></p>
-        <dl class="stage-details">
-            <div><dt>Comment</dt><dd><?= $review['comments'] ? e($review['comments']) : '<span class="muted">None</span>' ?></dd></div>
-            <div><dt>Reviewed</dt><dd><?= e(format_date($review['created_at'])) ?></dd></div>
-        </dl>
-        <?php else: ?>
-        <p class="stage-main">Not yet</p>
-        <p class="muted small-text">The oncologist who ran this prediction hasn't reviewed it.</p>
-        <?php endif; ?>
-    </section>
-
-    <section class="stage<?= $other ? '' : ' stage-pending' ?>" aria-labelledby="stage-4">
-        <h2 id="stage-4" class="stage-label">4 · Other model</h2>
-        <?php if ($other): ?>
-        <p class="stage-main"><?= cancer_chip($typeOf($other['top_type_id'])) ?> <span class="num"><?= pct($other['top_probability']) ?></span></p>
-        <dl class="stage-details">
-            <div><dt>Model</dt><dd><?= e(model_label($other['model_used'])) ?></dd></div>
-            <div><dt>Matches the diagnosis</dt><dd><?= correct_mark($other['correct'] === null ? null : (bool)$other['correct']) ?></dd></div>
-            <div><dt>&nbsp;</dt><dd><a href="research-prediction.php?id=<?= (int)$other['prediction_id'] ?>">Open that prediction</a></dd></div>
-        </dl>
-        <?php else: ?>
-        <p class="stage-main">None</p>
-        <p class="muted small-text">No other model has been run for this patient.</p>
-        <?php endif; ?>
-    </section>
 </div>
+
+<!-- Confidence flag and the model's limitations: shown with every prediction -->
+<?php if ($uncertain): ?>
+<p class="notice notice-warning" role="status">
+    <strong>Low confidence.</strong>
+    The model is <?= pct($prediction['top_probability']) ?> sure, below its <?= pct($threshold) ?> threshold.
+    On test patients, predictions this unsure were right only about half the time. Interpret with caution.
+</p>
+<?php endif; ?>
+<aside class="notice notice-info" aria-label="Limitations of the model">
+    <strong>Decision support only, not a diagnosis.</strong>
+    <?= e(MODEL_NOTES[$prediction['model_used']] ?? "This model's evaluation isn't recorded.") ?>
+    Not clinically validated; a diagnosis must be confirmed by pathology.
+</aside>
 
 <!-- ===================================================================
      3 + 4.
@@ -307,6 +388,7 @@ require __DIR__ . '/../../includes/header.php';
                     array_map(fn($v) => round((float)$v * 100, 2), array_values($probabilities))
                 ),
                 'diagnosis'     => $dxId ? $typeOf($dxId)['code'] : null,
+                'doctor'        => $assessment ? ($typeOf($assessment['cancer_type_id'])['code'] ?? null) : null,   // the doctor's initial call
                 'meta'          => (object)array_combine(
                     array_map(fn($t) => $t['code'], $types),
                     array_map(fn($t) => ['name' => $t['name'], 'group' => $t['group']], array_values($types))
@@ -359,6 +441,47 @@ require __DIR__ . '/../../includes/header.php';
         <?php endif; ?>
     </section>
 </div>
+
+<?php if ($geneWeights): ?>
+<!-- ===================================================================
+     Genes behind the call (logistic-regression model only): the weight each gene adds
+     towards the called type. The patient's own mutated genes come first.
+     =================================================================== -->
+<section class="card" aria-labelledby="genes-heading">
+    <div class="card-header">
+        <h2 id="genes-heading">Genes behind the call</h2>
+        <span class="muted small-text">Weights towards <?= e($typeOf($prediction['top_type_id'])['code'] ?? '') ?> in <?= e(model_label($prediction['model_used'])) ?></span>
+    </div>
+    <div id="chart-prediction-genes" class="chart-slot chart-short" role="img"
+         aria-label="The genes with the largest weights towards the called cancer type, marking those mutated in this patient">
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th scope="col">Gene</th>
+                        <th scope="col">Weight</th>
+                        <th scope="col">Mutated in this patient</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($geneWeights as $g): ?>
+                    <tr>
+                        <td><span class="gene"><?= e($g['gene']) ?></span></td>
+                        <td class="num"><?= number_format($g['weight'], 3) ?></td>
+                        <td><?= $g['in_sample'] ? 'Yes' : 'No' ?></td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <!-- Shape: {"type":"Breast","genes":[{"gene":"PIK3CA","weight":1.21,"in_sample":true}, ...]} -->
+    <script type="application/json" id="chart-prediction-genes-data"><?= json_encode(
+        ['type' => $typeOf($prediction['top_type_id'])['code'] ?? null, 'genes' => $geneWeights],
+        JSON_HEX_TAG | JSON_HEX_AMP
+    ) ?></script>
+</section>
+<?php endif; ?>
 
 <!-- ===================================================================
      5. Feedback from oncologists and researchers, newest first

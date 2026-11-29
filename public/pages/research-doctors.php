@@ -2,7 +2,7 @@
 /*
  * Doctors (research-doctors.php)
  * Every oncologist, the patients they've run predictions for, how far they are with
- * reviewing them, and how often the model's call matched their patients' recorded diagnosis.
+ * releasing reports on them, how often they recorded their own initial assessment, and how often the model's call matched their patients' recorded diagnosis.
  *
  *   1. Header          "Doctors" + count
  *   2. Filters         name search, speciality, institution (GET form)
@@ -36,8 +36,9 @@ $columns = [
     'speciality'  => ['Speciality', 'asc'],
     'institution' => ['Institution', 'asc'],
     'patients'    => ['Patients', 'desc'],
-    'reviews'     => ['Reviews done', 'desc'],
-    'awaiting'    => ['Awaiting review', 'desc'],
+    'reviews'     => ['Reports released', 'desc'],
+    'awaiting'    => ['Awaiting report', 'desc'],
+    'assessed'    => ['Own assessment first', 'desc'],
     'model_pct'   => ['Model matched diagnosis', 'desc'],
     'avg_rating'  => ['Average rating given', 'desc'],
 ];
@@ -77,9 +78,10 @@ $stmt = $pdo->prepare(
             COUNT(DISTINCT patient_id)            AS patients,
             SUM(reviewed)                         AS reviews,
             SUM(1 - reviewed)                     AS awaiting,
+            AVG(assessment_id IS NOT NULL)        AS assessed,
             AVG(CASE WHEN model_used = ? THEN correct END) AS model_acc,
             SUM(model_used = ?)                   AS model_n
-     FROM (" . PREDICTION_SQL . ") pv
+     FROM (" . prediction_sql() . ") pv
      GROUP BY doctor_id"
 );
 $stmt->execute([$latestModel, $latestModel]);
@@ -92,6 +94,7 @@ foreach ($doctors as $id => &$d) {
     $d['patients']   = (int)($s['patients'] ?? 0);
     $d['reviews']    = (int)($s['reviews'] ?? 0);
     $d['awaiting']   = (int)($s['awaiting'] ?? 0);
+    $d['assessed']   = isset($s['assessed']) ? (float)$s['assessed'] : null;   // share of predictions with the doctor's own assessment
     $d['model_pct']  = isset($s['model_acc']) ? (float)$s['model_acc'] : null;
     $d['model_n']    = (int)($s['model_n'] ?? 0);
     $d['avg_rating'] = isset($ratings[$id]) ? (float)$ratings[$id] : null;
@@ -258,12 +261,13 @@ require __DIR__ . '/../../includes/header.php';
                         <a href="research-predictions.php?tab=all&amp;status=pending&amp;doctor=<?= (int)$id ?>"><?= number_format($d['awaiting']) ?></a>
                         <?php else: ?>0<?php endif; ?>
                     </td>
+                    <td class="num"><?= pct($d['assessed']) ?></td>
                     <td class="num"><?= pct($d['model_pct']) ?></td>
                     <td class="num"><?= rating_chip($d['avg_rating'], 1) ?></td>
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$pageDoctors): ?>
-                <tr><td colspan="8" class="empty">No doctors match these filters.</td></tr>
+                <tr><td colspan="9" class="empty">No doctors match these filters.</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>

@@ -4,13 +4,15 @@
  * Every model run, one row each: the researcher's work queue. Opens on "Needs my feedback".
  *
  *   1. Header          "Predictions" + count of matching rows
- *   2. Quick tabs      Needs my feedback · All · Didn't match diagnosis · Reviewed
- *   3. Filters         status, model's call, diagnosis, doctor, model version, matched,
+ *   2. Quick tabs      Needs my feedback · All · Didn't match diagnosis ·
+ *                      Doctor and model disagree · Report released
+ *   3. Filters         report stage, model's call, diagnosis, doctor, model version, matched,
  *                      month from-to (GET form)
  *   4. Summary strip   3 shares of the matching rows
  *   5. Table           10 per page, sortable by run date and confidence
  *
- * Status, doctor and "matched" are defined in includes/research.php.
+ * Report stage, doctor, the doctor's initial assessment and "matched" are defined in
+ * includes/research.php (prediction_sql()).
  */
 
 require_once __DIR__ . '/../../includes/research.php';
@@ -35,7 +37,8 @@ $tabs = [
     'needs'    => 'Needs my feedback',
     'all'      => 'All',
     'mismatch' => "Didn't match diagnosis",
-    'reviewed' => 'Reviewed',
+    'disagree' => 'Doctor and model disagree',
+    'reviewed' => 'Report released',
 ];
 $tab = array_key_exists($_GET['tab'] ?? '', $tabs) ? $_GET['tab'] : 'needs';
 
@@ -55,7 +58,9 @@ $pick = function (string $key, array $allowed, string $name) use (&$ignored): st
     }
     return $value;
 };
-$status  = $pick('status', array_keys(REVIEW_STATUSES), 'status');
+// report stage; "unreleased" = awaiting a report or still a draft
+$statusOptions = REPORT_STATUSES + ['unreleased' => 'Not released yet'];
+$status  = $pick('status', array_keys($statusOptions), 'status');
 $cancer  = $pick('cancer', array_keys($types), "model's call");
 $dx      = $pick('dx', array_keys($types), 'diagnosis');
 $doctor  = $pick('doctor', array_keys($doctorOptions), 'doctor');
@@ -79,7 +84,7 @@ if ($from !== '' && $to !== '' && $from > $to) {
 }
 
 // ---------------------------------------------------------------------------
-// Build the WHERE clause on the PREDICTION_SQL columns
+// Build the WHERE clause on the prediction_sql() columns
 // ---------------------------------------------------------------------------
 $where = [];
 $params = [];
@@ -88,10 +93,18 @@ if ($tab === 'needs') {
     $params[] = $me;
 } elseif ($tab === 'mismatch') {
     $where[] = 'pv.correct = 0';
+} elseif ($tab === 'disagree') {
+    // the doctor's initial assessment named a different type from the model's call
+    $where[] = 'pv.doctor_type_id IS NOT NULL AND pv.doctor_type_id <> pv.top_type_id';
 } elseif ($tab === 'reviewed') {
     $where[] = 'pv.reviewed = 1';
 }
-if ($status !== '')  { $where[] = 'pv.reviewed = ?';      $params[] = $status === 'reviewed' ? 1 : 0; }
+if ($status === 'unreleased') {
+    $where[] = "pv.status <> 'released'";
+} elseif ($status !== '') {
+    $where[] = 'pv.status = ?';
+    $params[] = $status;
+}
 if ($cancer !== '')  { $where[] = 'pv.top_type_id = ?';   $params[] = (int)$cancer; }
 if ($dx !== '')      { $where[] = 'pv.dx_type_id = ?';    $params[] = (int)$dx; }
 if ($doctor !== '')  { $where[] = 'pv.doctor_id = ?';     $params[] = (int)$doctor; }
@@ -99,7 +112,7 @@ if ($version !== '') { $where[] = 'pv.model_used = ?';    $params[] = $version; 
 if ($match !== '')   { $where[] = 'pv.correct = ?';       $params[] = $match === 'yes' ? 1 : 0; }
 if ($from !== '')    { $where[] = 'pv.created_at >= ?';   $params[] = $from . '-01'; }
 if ($to !== '')      { $where[] = 'pv.created_at < ? + INTERVAL 1 MONTH'; $params[] = $to . '-01'; }
-$fromSql  = 'FROM (' . PREDICTION_SQL . ') pv';
+$fromSql  = 'FROM (' . prediction_sql() . ') pv';
 $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
 // ---------------------------------------------------------------------------
@@ -174,10 +187,10 @@ require __DIR__ . '/../../includes/header.php';
 <form class="filters" method="get" action="#results-heading">
     <?= hidden_query_inputs(['status', 'cancer', 'dx', 'doctor', 'version', 'match', 'from', 'to', 'p']) ?>
     <div class="field">
-        <label for="status">Status</label>
+        <label for="status">Report</label>
         <select id="status" name="status">
             <option value="">Any</option>
-            <?php foreach (REVIEW_STATUSES as $value => $text): ?>
+            <?php foreach ($statusOptions as $value => $text): ?>
             <option value="<?= e($value) ?>" <?= $value === $status ? 'selected' : '' ?>><?= e($text) ?></option>
             <?php endforeach; ?>
         </select>
@@ -248,7 +261,7 @@ require __DIR__ . '/../../includes/header.php';
     </div>
     <div class="tile">
         <span class="tile-value"><?= pct($total ? $summary['reviewed'] : null) ?></span>
-        <span class="tile-label">Reviewed by their oncologist</span>
+        <span class="tile-label">Report released to the patient</span>
     </div>
     <div class="tile">
         <span class="tile-value"><?= pct($total ? $summary['mine'] : null) ?></span>
@@ -270,11 +283,12 @@ require __DIR__ . '/../../includes/header.php';
                     <?= $sortHeader('run') ?>
                     <th scope="col">Model</th>
                     <th scope="col">Doctor</th>
+                    <th scope="col" title="The doctor's own initial assessment, made before seeing the model">Doctor's call</th>
                     <th scope="col">Model's call</th>
                     <?= $sortHeader('confidence') ?>
                     <th scope="col">Diagnosis</th>
                     <th scope="col">Matched?</th>
-                    <th scope="col">Status</th>
+                    <th scope="col">Report</th>
                     <th scope="col">Feedback</th>
                     <th scope="col">My feedback</th>
                 </tr>
@@ -286,11 +300,12 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= e(format_date($r['created_at'])) ?></td>
                     <td><?= e(model_label($r['model_used'])) ?></td>
                     <td><?= $r['first_name'] ? '<a href="research-doctor.php?id=' . (int)$r['doctor_id'] . '">Dr ' . e($r['first_name'] . ' ' . $r['last_name']) . '</a>' : '—' ?></td>
+                    <td><?= $r['doctor_type_id'] === null ? '<span class="muted">—</span>' : cancer_chip($types[(int)$r['doctor_type_id']] ?? null) ?></td>
                     <td><?= cancer_chip($types[(int)$r['top_type_id']] ?? null) ?></td>
                     <td class="num"><?= pct($r['top_probability']) ?></td>
                     <td><?= cancer_chip($types[(int)$r['dx_type_id']] ?? null) ?></td>
                     <td><?= correct_mark($r['correct'] === null ? null : (bool)$r['correct']) ?></td>
-                    <td><?= status_chip((bool)$r['reviewed']) ?></td>
+                    <td><?= status_chip($r['status']) ?></td>
                     <td class="num"><?= (int)$r['feedback_count'] ?></td>
                     <td>
                         <?php if ($r['my_feedback_at']): ?>
@@ -302,7 +317,7 @@ require __DIR__ . '/../../includes/header.php';
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$rows): ?>
-                <tr><td colspan="11" class="empty">
+                <tr><td colspan="12" class="empty">
                     <?php if ($tab === 'needs' && count($where) === 1): /* only the tab's own condition, no filters */ ?>
                     You've given feedback on every prediction here. <a href="<?= e(query_with(['tab' => 'all', 'p' => null])) ?>">See all predictions</a>
                     <?php else: ?>

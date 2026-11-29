@@ -36,19 +36,19 @@ $params = [$me];
 if ($rating)          { $where[] = 'f.feedback_rating = ?'; $params[] = $rating; }
 if ($version !== '')  { $where[] = 'pv.model_used = ?';     $params[] = $version; }
 if ($match !== '')    { $where[] = 'pv.correct = ?';        $params[] = $match === 'yes' ? 1 : 0; }
-$from = 'FROM feedback f JOIN (' . PREDICTION_SQL . ') pv ON pv.prediction_id = f.prediction_id
+$from = 'FROM feedback f JOIN (' . prediction_sql() . ') pv ON pv.prediction_id = f.prediction_id
          WHERE ' . implode(' AND ', $where);
 
 // ---------------------------------------------------------------------------
 // 1. Tiles (over all my feedback, not just the filtered rows)
 // ---------------------------------------------------------------------------
 $stmt = $pdo->prepare('SELECT COUNT(*) AS given, AVG(f.feedback_rating) AS avg_rating, AVG(pv.correct) AS matched
-                       FROM feedback f JOIN (' . PREDICTION_SQL . ') pv ON pv.prediction_id = f.prediction_id
+                       FROM feedback f JOIN (' . prediction_sql() . ') pv ON pv.prediction_id = f.prediction_id
                        WHERE f.user_id = ?');
 $stmt->execute([$me]);
 $tiles = $stmt->fetch();
-$stmt = $pdo->prepare('SELECT COUNT(*) FROM predictions p WHERE NOT EXISTS
-                       (SELECT 1 FROM feedback f WHERE f.prediction_id = p.prediction_id AND f.user_id = ?)');
+$stmt = $pdo->prepare('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE NOT EXISTS
+                       (SELECT 1 FROM feedback f WHERE f.prediction_id = pv.prediction_id AND f.user_id = ?)');
 $stmt->execute([$me]);
 $waiting = (int)$stmt->fetchColumn();
 

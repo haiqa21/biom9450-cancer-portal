@@ -165,3 +165,247 @@
 @media (max-width: 600px) {
     .summary { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- Overview dashboard ---------- */
+
+.avatar-link {
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.avatar-link:hover,
+.avatar-link:focus-visible {
+    box-shadow: 0 0 0 2px var(--primary);
+}
+
+.quick-links {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+}
+
+.quick-link {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: inherit;
+    text-decoration: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.quick-link:hover,
+.quick-link:focus-visible {
+    border-color: var(--primary);
+    box-shadow: 0 1px 0 var(--primary);
+}
+
+.quick-link-title {
+    font-weight: 600;
+    color: var(--text-heading);
+}
+
+.dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 20px;
+    margin-bottom: 20px;
+}
+
+.dash-grid > .card {
+    margin-bottom: 0;
+}
+
+.card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.next-when {
+    margin: 0 0 6px;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-heading);
+}
+
+.cal {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 13px;
+}
+
+.cal th {
+    padding: 6px 0;
+    font-weight: 500;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.cal td {
+    height: 42px;
+    padding: 4px;
+    vertical-align: top;
+    text-align: center;
+    border-top: 1px solid var(--border);
+}
+
+.cal-empty {
+    background: transparent;
+}
+
+.cal-today .cal-day {
+    display: inline-block;
+    min-width: 24px;
+    border-radius: 12px;
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+}
+
+.cal-day {
+    display: inline-block;
+    min-width: 24px;
+    padding: 1px 4px;
+}
+
+.cal-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 2px 2px 0;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+
+.cal-confirmed { background: var(--primary); }
+.cal-requested { background: transparent; border: 1.5px solid var(--primary); box-sizing: border-box; }
+.cal-completed,
+.cal-cancelled { background: var(--text-muted); }
+
+.cal-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cal-legend .cal-dot {
+    margin: 0 2px 0 8px;
+}
+
+.cal-list,
+.appt-list {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0;
+    font-size: 14px;
+}
+
+.cal-list li {
+    padding: 6px 0;
+    border-top: 1px solid var(--border);
+}
+
+.appt-item {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: center;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+}
+
+.appt-item:first-child {
+    border-top: 0;
+}
+
+.appt-date,
+.appt-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.notice {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.notice-success {
+    background: #e8f5ee;
+    color: #1d6b3e;
+}
+
+.notice-error {
+    background: #fbeaea;
+    color: #9b1c1c;
+}
+
+.booking-form,
+.settings-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 560px;
+}
+
+.booking-form textarea {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+    resize: vertical;
+}
+
+.form-actions {
+    margin-top: 4px;
+}
+
+.setting + .setting {
+    border-top: 1px solid var(--border);
+}
+
+.setting {
+    padding: 16px 0;
+}
+
+.setting-control {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    cursor: pointer;
+}
+
+.setting-control input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    accent-color: var(--primary);
+    flex-shrink: 0;
+}
+
+.setting-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 14px;
+}
+
+@media (max-width: 720px) {
+    .quick-links {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .appt-item {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

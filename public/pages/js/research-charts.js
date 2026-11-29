@@ -446,9 +446,10 @@
     // The charts, by slot id
     // =====================================================================
     const STAGES = [
-        // review stages in order; colours match the status chips
-        { key: 'pending', label: 'Awaiting review', colour: () => token('--status-pending-fill', '#E0A030') },
-        { key: 'reviewed', label: 'Reviewed', colour: () => token('--status-reviewed-fill', '#22629C') },
+        // report stages in workflow order; colours match the status chips
+        { key: 'pending', label: 'Awaiting report', colour: () => token('--status-pending-fill', '#E9A23B'), ink: '#0F1B2A' },
+        { key: 'draft', label: 'Report draft', colour: () => token('--status-draft-fill', '#7FA7CF'), ink: '#0F1B2A' },
+        { key: 'released', label: 'Report released', colour: () => token('--status-released-fill', '#1E8A5A'), ink: '#fff' },
     ];
 
     const charts = {
@@ -464,11 +465,11 @@
                         value: total ? (m[st.key] || 0) / total * 100 : 0,
                         colour: st.colour(),
                         inside: num(m[st.key] || 0),
-                        insideColour: st.key === 'pending' ? '#0F1B2A' : '#fff',
+                        insideColour: st.ink,
                         tip: `${m.label}\n${st.label}: ${num(m[st.key] || 0)} of ${num(total)} (${pct(total ? (m[st.key] || 0) / total * 100 : 0)})`,
                         href: 'research-predictions.php?tab=all&status=' + st.key + '&version=' + encodeURIComponent(m.model),
                     })),
-                    valueText: pct(total ? (m.reviewed || 0) / total * 100 : 0, 0) + ' reviewed',
+                    valueText: pct(total ? (m.released || 0) / total * 100 : 0, 0) + ' released',
                 };
             });
             legend(slot, STAGES.map(st => [st.colour(), st.label]));
@@ -598,12 +599,15 @@
         'chart-patient-timeline'(slot, data) {
             const events = data.events;
             if (!events.length) return false;
+            // the oncologist workflow, top to bottom; a lane with no events is left out
             const lanes = [
                 ['diagnosis', 'Diagnosis', C.text, 'diamond'],
+                ['assessment', 'Doctor\'s call', token('--accent', '#6C4BB4'), 'diamond'],
                 ['model', 'Model runs', C.primary, 'circle'],
-                ['review', 'Reviews', C.success, 'square'],
-            ];
-            const width = slot.clientWidth, laneH = 34, top = 6, labelW = 96;
+                ['report', 'Report released', C.success, 'square'],
+                ['review', 'Feedback', C.muted, 'square'],
+            ].filter(([type]) => type === 'diagnosis' || type === 'model' || events.some(e => e.type === type));
+            const width = slot.clientWidth, laneH = 34, top = 6, labelW = 112;
             const maxDay = Math.max(...events.map(e => e.day), 1);
             const ticks = niceTicks(maxDay, 5);
             const scaleMax = ticks[ticks.length - 1];
@@ -656,6 +660,8 @@
             const shown = codes.slice(0, 5);
             const dxRank = data.diagnosis ? codes.indexOf(data.diagnosis) : -1;
             if (dxRank >= 5) shown.push(data.diagnosis);
+            const docRank = data.doctor ? codes.indexOf(data.doctor) : -1;
+            if (docRank >= 5 && !shown.includes(data.doctor)) shown.push(data.doctor);
             const rest = codes.filter(c => !shown.includes(c));
             const restSum = rest.reduce((s, c) => s + data.probabilities[c], 0);
             const rows = shown.map((c, i) => ({
@@ -663,10 +669,13 @@
                 value: data.probabilities[c],
                 colour: i === 0 ? C.primary : token('--primary-muted', '#8DB9C8'),
                 outline: c === data.diagnosis ? C.success : null,
-                tag: c === data.diagnosis ? 'Diagnosis' : null,
+                tag: [c === data.diagnosis ? 'Diagnosis' : null, c === data.doctor ? 'Doctor' : null].filter(Boolean).join(' · ') || null,
+                tagBg: c === data.diagnosis ? '#E4F4EC' : '#EFEAF8',
+                tagColour: c === data.diagnosis ? C.success : token('--accent', '#6C4BB4'),
                 bold: i === 0,
                 valueText: pct(data.probabilities[c]) + (i === 0 ? '  · call' : (c === data.diagnosis && dxRank >= 5 ? `  · rank ${dxRank + 1}` : '')),
-                tip: `${c} · ${(meta[c] || {}).name || ''}\n${pct(data.probabilities[c], 2)} probability, rank ${codes.indexOf(c) + 1} of ${codes.length}` + (c === data.diagnosis ? '\nThe recorded diagnosis' : ''),
+                tip: `${c} · ${(meta[c] || {}).name || ''}\n${pct(data.probabilities[c], 2)} probability, rank ${codes.indexOf(c) + 1} of ${codes.length}`
+                     + (c === data.diagnosis ? '\nThe recorded diagnosis' : '') + (c === data.doctor ? '\nThe doctor\'s initial call' : ''),
             }));
             if (rest.length) rows.push({
                 label: `Other ${rest.length} types`, value: restSum, colour: '#C9D3DD', valueText: pct(restSum),
@@ -706,6 +715,40 @@
             rampLegend(slot, '0% of the row', '100%');
             note(slot, small ? 'Shade: share of that diagnosis given each call. Outlined: correct calls. Click an off-diagonal cell to list those predictions.'
                              : 'Shade: share of that diagnosis group given each call. Outlined: correct group.');
+        },
+
+        // ---- Prediction (logistic-regression model): genes behind the call
+        'chart-prediction-genes'(slot, data) {
+            if (!data.genes || !data.genes.length) return false;
+            const max = Math.max(...data.genes.map(g => g.weight));
+            hbars(slot, data.genes.map(g => ({
+                label: g.gene, italic: true, value: g.weight,
+                colour: g.in_sample ? C.primary : token('--primary-muted', '#8DB9C8'),
+                tag: g.in_sample ? 'Mutated' : null, tagBg: '#E3F0F4', tagColour: C.primary,
+                valueText: g.weight.toFixed(2),
+                tip: `${g.gene}\nWeight ${g.weight.toFixed(3)} towards ${data.type}\n` + (g.in_sample ? 'Mutated in this patient: pushed the call up' : 'Not mutated in this patient'),
+            })), { max, label: 'Genes with the largest weights towards the called type', tickFmt: v => v.toFixed(1), axisLabel: 'Weight towards ' + data.type });
+            legend(slot, [[C.primary, 'Mutated in this patient'], [token('--primary-muted', '#8DB9C8'), 'Not mutated (strongest other genes)']]);
+        },
+
+        // ---- Model performance: doctor's initial assessment vs the model, on the same predictions
+        'chart-doctor-vs-model'(slot, data) {
+            if (!data.n) return false;
+            const outcomes = [
+                ['both_right', 'Both right', C.success],
+                ['model_only', 'Only the model right', C.series1],
+                ['doctor_only', 'Only the doctor right', token('--accent', '#6C4BB4')],
+                ['both_wrong', 'Both wrong', token('--impact-high', '#B42318')],
+            ];
+            stacked(slot, [{
+                label: 'Predictions',
+                segments: outcomes.map(([key, name, colour]) => ({
+                    value: data[key] / data.n * 100, colour, inside: data[key] ? num(data[key]) : '',
+                    tip: `${name}\n${num(data[key])} of ${num(data.n)} (${pct(data[key] / data.n * 100)})`,
+                })),
+                valueText: num(data.n),
+            }], { max: 100, ticks: [0, 25, 50, 75, 100], tickFmt: v => v + '%', rowH: 44, barH: 26, label: 'Outcomes when both the doctor and the model made a call' });
+            legend(slot, outcomes.map(([, name, colour]) => [colour, name]));
         },
 
         // ---- Model performance: accuracy by model version

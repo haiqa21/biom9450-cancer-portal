@@ -4,8 +4,9 @@
  * Landing page for researchers after login.
  *
  *   1. Header             "Welcome back, Dr <name>"
- *   2. Tiles              patients, samples, awaiting review, reviewed, latest model accuracy
- *   3. Prediction timeline  how far each model version's predictions are through review -> #chart-pipeline
+ *   2. Tiles              patients, samples, awaiting a report, report released, latest model accuracy
+ *   3. Prediction timeline  how far each model version's predictions are through the report
+ *                           workflow: awaiting report -> report draft -> released  -> #chart-pipeline
  *   4. Accuracy by organ group  latest model vs recorded diagnosis -> #chart-group-accuracy
  *   5. Mutations in selected genes  patients per gene, by organ group -> #chart-genes
  *   6. Recent activity    the last 10 reviews by oncologists
@@ -13,7 +14,8 @@
  *   8. Mutation explorer  filters + table + related-patients panel
  *
  * Researchers only ever see DE-IDENTIFIED data: patient ID, age, sex, diagnosis.
- * Never a name, birthdate, contact detail or sample code.
+ * Never a name, birthdate, contact detail or sample code. Patients who said no to research
+ * use (patient_consents) are left out of every count, chart and table.
  * How the schema is used (status, doctor, correct call): see includes/research.php.
  */
 
@@ -40,7 +42,7 @@ $latestModel = $versions[0] ?? null;
 // "most often mutated" would be led by very long genes such as TTN and MUC16,
 // which collect mutations by size rather than because they drive cancer.
 $geneOptions = ['TP53', 'PIK3CA', 'KRAS', 'PTEN', 'APC', 'ARID1A', 'BRAF', 'IDH1', 'NRAS', 'EGFR',
-                'CDKN2A', 'ATRX', 'NF1', 'RB1', 'CTNNB1', 'FBXW7', 'SMAD4', 'KMT2D', 'BRCA1', 'BRCA2'];
+                'CDKN2A', 'ATRX', 'NF1', 'RB1', 'CTNNB1', 'FBXW7', 'SMAD4', 'KMT2D', 'BRCA1', 'BRCA2', 'VHL'];
 
 // ---------------------------------------------------------------------------
 // GET parameters (every filter is a GET form, so the view lives in the URL)
@@ -83,19 +85,21 @@ $explorerKeys = ['chromosome', 'gene', 'from', 'to', 'type', 'mpage', 'mutation'
 // 2. Tiles
 // ---------------------------------------------------------------------------
 $stats = $pdo->query(
-    "SELECT (SELECT COUNT(*) FROM patients) AS patients,
-            (SELECT COUNT(*) FROM samples)  AS samples"
+    "SELECT (SELECT COUNT(*) FROM patients p" . visible_patients_sql($pdo, 'p.patient_id', ' WHERE ') . ") AS patients,
+            (SELECT COUNT(*) FROM samples s"  . visible_patients_sql($pdo, 's.patient_id', ' WHERE ') . ") AS samples"
 )->fetch();
 
-// Review status per model version (also drives the pipeline chart)
+// Report stage per model version (also drives the prediction timeline chart)
 $pipeline = $pdo->query(
-    "SELECT model_used, SUM(reviewed = 0) AS pending, SUM(reviewed = 1) AS reviewed,
-            AVG(correct) AS accuracy, COUNT(*) AS total
-     FROM (" . PREDICTION_SQL . ") pv
+    "SELECT model_used, SUM(status = 'pending') AS pending, SUM(status = 'draft') AS draft,
+            SUM(status = 'released') AS released, AVG(correct) AS accuracy, COUNT(*) AS total
+     FROM (" . prediction_sql() . ") pv
      GROUP BY model_used"
 )->fetchAll(PDO::FETCH_UNIQUE);
-$pendingTotal  = array_sum(array_column($pipeline, 'pending'));
-$reviewedTotal = array_sum(array_column($pipeline, 'reviewed'));
+$versions = array_values(array_filter($versions, fn($m) => isset($pipeline[$m])));   // only versions with visible predictions
+$latestModel = $versions[0] ?? null;
+$awaitingTotal = array_sum(array_column($pipeline, 'pending')) + array_sum(array_column($pipeline, 'draft'));
+$releasedTotal = array_sum(array_column($pipeline, 'released'));
 $latestAccuracy = $latestModel ? $pipeline[$latestModel]['accuracy'] : null;
 
 // ---------------------------------------------------------------------------
@@ -105,7 +109,7 @@ $groupAccuracy = array_fill_keys(array_keys(CANCER_GROUPS), ['n' => 0, 'correct'
 if ($latestModel) {
     $stmt = $pdo->prepare(
         "SELECT dx_type_id, COUNT(*) AS n, SUM(correct) AS correct
-         FROM (" . PREDICTION_SQL . ") pv
+         FROM (" . prediction_sql() . ") pv
          WHERE model_used = ? AND dx_type_id IS NOT NULL
          GROUP BY dx_type_id"
     );
@@ -134,7 +138,7 @@ if ($selectedGenes) {
          JOIN samples s            ON s.sample_id = pm.sample_id
          JOIN sample_diagnoses sd  ON sd.sample_id = s.sample_id
          JOIN patient_diagnoses d  ON d.diagnosis_id = sd.diagnosis_id
-         WHERE g.gene_symbol IN ($in)
+         WHERE g.gene_symbol IN ($in)" . visible_patients_sql($pdo, 's.patient_id') . "
          GROUP BY g.gene_symbol, d.cancer_type_id"
     );
     $stmt->execute($selectedGenes);
@@ -154,7 +158,7 @@ foreach ($pdo->query("SELECT cancer_type_id, COUNT(*) AS n
                                    ROW_NUMBER() OVER (PARTITION BY d.patient_id
                                                       ORDER BY d.date_of_diagnosis DESC, d.diagnosis_id DESC) AS rn
                             FROM patient_diagnoses d) latest
-                      WHERE rn = 1 GROUP BY cancer_type_id") as $row) {
+                      WHERE rn = 1" . visible_patients_sql($pdo, 'patient_id') . " GROUP BY cancer_type_id") as $row) {
     $group = $types[(int)$row['cancer_type_id']]['group'] ?? null;
     if (isset($groupPatients[$group])) {
         $groupPatients[$group] += (int)$row['n'];
@@ -170,6 +174,7 @@ $recent = $pdo->query(
      FROM feedback f
      JOIN predictions p    ON p.prediction_id = f.prediction_id AND p.user_id = f.user_id
      JOIN professionals pr ON pr.user_id = f.user_id
+     WHERE 1 = 1" . visible_patients_sql($pdo, 'p.patient_id') . "
      ORDER BY f.created_at DESC, f.feedback_id DESC
      LIMIT 10"
 )->fetchAll();
@@ -186,6 +191,9 @@ if ($patientSearchId !== null) {
 if ($patientCancer) {
     $where[] = 'dx.cancer_type_id = ?';
     $params[] = $patientCancer;
+}
+if ($hidden = visible_patients_sql($pdo, 'p.patient_id', '')) {
+    $where[] = $hidden;                        // patients who said no to research use
 }
 // Each patient's most recent diagnosis
 $patientFrom = "FROM patients p
@@ -218,7 +226,7 @@ if ($patients) {
     }
     foreach ($pdo->query("SELECT * FROM (SELECT pv.*, ROW_NUMBER() OVER (PARTITION BY pv.patient_id
                                                                        ORDER BY pv.created_at DESC) AS rn
-                                       FROM (" . PREDICTION_SQL . " WHERE p.patient_id IN ($ids)) pv) latest
+                                       FROM (" . prediction_sql() . " WHERE p.patient_id IN ($ids)) pv) latest
                           WHERE rn = 1") as $row) {
         $patients[$row['patient_id']]['latest'] = $row;
     }
@@ -251,6 +259,12 @@ if (!$where) {
 } else {
     $keysFrom = 'FROM mutations m JOIN patient_mutations pm ON pm.mutation_id = m.mutation_id WHERE ' . implode(' AND ', $where);
     $straight = 'STRAIGHT_JOIN ';
+}
+
+// patients who said no to research use: leave out their samples
+if (hidden_patient_ids($pdo)) {
+    $keysFrom .= ($where ? ' AND ' : ' WHERE ') . 'pm.sample_id NOT IN (SELECT sample_id FROM samples WHERE patient_id IN ('
+               . implode(',', hidden_patient_ids($pdo)) . '))';
 }
 
 $stmt = $pdo->prepare("SELECT {$straight}COUNT(*) $keysFrom");
@@ -296,11 +310,11 @@ if ($selectedMutation) {
                         LEFT JOIN sample_diagnoses sd ON sd.sample_id = s.sample_id
                         LEFT JOIN patient_diagnoses d ON d.diagnosis_id = sd.diagnosis_id";
         $same = $pdo->prepare("$patientInfo JOIN patient_mutations pm ON pm.sample_id = s.sample_id
-                               WHERE pm.mutation_id = ? AND p.patient_id <> ? ORDER BY p.patient_id");
+                               WHERE pm.mutation_id = ? AND p.patient_id <> ?" . visible_patients_sql($pdo, 'p.patient_id') . " ORDER BY p.patient_id");
         $same->execute([$selectedMutation, $selectedPatient]);
         $gene = $pdo->prepare("$patientInfo JOIN patient_mutations pm ON pm.sample_id = s.sample_id
                                JOIN mutations m ON m.mutation_id = pm.mutation_id
-                               WHERE m.gene_id = ? AND pm.mutation_id <> ? AND p.patient_id <> ? ORDER BY p.patient_id");
+                               WHERE m.gene_id = ? AND pm.mutation_id <> ? AND p.patient_id <> ?" . visible_patients_sql($pdo, 'p.patient_id') . " ORDER BY p.patient_id");
         $gene->execute([$relatedMutation['gene_id'], $selectedMutation, $selectedPatient]);
         $related = ['mutation' => $relatedMutation, 'same_mutation' => $same->fetchAll(), 'same_gene' => $gene->fetchAll()];
     }
@@ -349,12 +363,12 @@ require __DIR__ . '/../../includes/header.php';
         <span class="tile-label">Samples</span>
     </a>
     <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=pending">
-        <span class="tile-value"><?= number_format($pendingTotal) ?></span>
-        <span class="tile-label">Predictions awaiting review</span>
+        <span class="tile-value"><?= number_format($awaitingTotal) ?></span>
+        <span class="tile-label">Predictions without a released report</span>
     </a>
-    <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=reviewed">
-        <span class="tile-value"><?= number_format($reviewedTotal) ?></span>
-        <span class="tile-label">Reviewed by their oncologist</span>
+    <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=released">
+        <span class="tile-value"><?= number_format($releasedTotal) ?></span>
+        <span class="tile-label">Report released to the patient</span>
     </a>
     <a class="tile tile-link" href="model-performance.php">
         <span class="tile-value"><?= pct($latestAccuracy) ?></span>
@@ -373,24 +387,24 @@ require __DIR__ . '/../../includes/header.php';
      =================================================================== -->
 <div class="grid-2">
 
-    <!-- 3. Review status for each model version -->
+    <!-- 3. Report stage for each model version: awaiting report -> draft -> released -->
     <section class="card" aria-labelledby="pipeline-heading">
         <div class="card-header">
             <h2 id="pipeline-heading">Prediction timeline</h2>
-            <span class="muted small-text">Review stage, per model version</span>
+            <span class="muted small-text">Report stage, per model version</span>
         </div>
 
         <div id="chart-pipeline" class="chart-slot" role="img"
-             aria-label="Predictions awaiting review and reviewed, for each model version">
+             aria-label="Predictions awaiting a report, with a report draft, and with a released report, for each model version">
             <ol class="pipeline-list">
                 <?php foreach ($versions as $model): ?>
                 <li>
                     <strong><?= e(model_label($model)) ?></strong>
                     <span class="pipeline-counts">
-                        <a href="research-predictions.php?tab=all&amp;status=pending&amp;version=<?= e(urlencode($model)) ?>"><?= status_chip(false) ?></a>
-                        <span class="pipeline-count num"><?= number_format($pipeline[$model]['pending']) ?></span>
-                        <a href="research-predictions.php?tab=all&amp;status=reviewed&amp;version=<?= e(urlencode($model)) ?>"><?= status_chip(true) ?></a>
-                        <span class="pipeline-count num"><?= number_format($pipeline[$model]['reviewed']) ?></span>
+                        <?php foreach (REPORT_STATUSES as $stage => $stageName): ?>
+                        <a href="research-predictions.php?tab=all&amp;status=<?= e($stage) ?>&amp;version=<?= e(urlencode($model)) ?>"><?= status_chip($stage) ?></a>
+                        <span class="pipeline-count num"><?= number_format($pipeline[$model][$stage]) ?></span>
+                        <?php endforeach; ?>
                     </span>
                 </li>
                 <?php endforeach; ?>
@@ -399,13 +413,14 @@ require __DIR__ . '/../../includes/header.php';
                 <?php endif; ?>
             </ol>
         </div>
-        <!-- Shape: {"models":[{"model":"expression-v2","label":"Expression model v2","pending":587,"reviewed":1413}, ...]} -->
+        <!-- Shape: {"models":[{"model":"expression-v2","label":"Expression model v2","pending":1500,"draft":120,"released":380}, ...]} -->
         <script type="application/json" id="chart-pipeline-data"><?= json_encode(
             ['models' => array_map(fn($model) => [
                 'model'    => $model,
                 'label'    => model_label($model),
                 'pending'  => (int)$pipeline[$model]['pending'],
-                'reviewed' => (int)$pipeline[$model]['reviewed'],
+                'draft'    => (int)$pipeline[$model]['draft'],
+                'released' => (int)$pipeline[$model]['released'],
             ], $versions)],
             JSON_HEX_TAG | JSON_HEX_AMP
         ) ?></script>

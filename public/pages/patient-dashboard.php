@@ -7,12 +7,12 @@ $placeholderFile = __DIR__ . '/../../includes/placeholder/patient-dashboard-data
 $usingPlaceholder = file_exists($placeholderFile);
 
 if ($usingPlaceholder) {
-    $data        = require $placeholderFile;
-    $currentUser = $data['user'];
-    $patient     = $data['patient'];
-    $diagnoses   = $data['diagnoses'];
-    $samples     = $data['samples'];
-    $mutations   = $data['mutations'];
+    $data         = require $placeholderFile;
+    $currentUser  = $data['user'];
+    $patient      = $data['patient'];
+    $diagnoses    = $data['diagnoses'];
+    $samples      = $data['samples'];
+    $appointments = $data['appointments'];
 } else {
     // Only patients may open this page
     if (empty($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'patient') {
@@ -54,16 +54,15 @@ if ($usingPlaceholder) {
     $samples = $stmt->fetchAll();
 
     $stmt = $pdo->prepare(
-        'SELECT g.gene_symbol, g.chromosome, m.genomic_position, m.original_allele, m.altered_allele,
-                m.mutation_type, m.clinical_significance, pm.allele_frequency, s.sample_code
-         FROM samples s
-         JOIN patient_mutations pm ON pm.sample_id = s.sample_id
-         JOIN mutations m ON m.mutation_id = pm.mutation_id
-         JOIN genes g ON g.gene_id = m.gene_id
-         WHERE s.patient_id = ?'
+        'SELECT a.appointment_id, a.appointment_date, a.appointment_time, a.appointment_type,
+                a.location, a.status, pr.first_name AS prof_first, pr.last_name AS prof_last
+         FROM appointments a
+         LEFT JOIN professionals pr ON pr.professional_id = a.professional_id
+         WHERE a.patient_id = ?
+         ORDER BY a.appointment_date, a.appointment_time'
     );
     $stmt->execute([$patient['patient_id']]);
-    $mutations = $stmt->fetchAll();
+    $appointments = $stmt->fetchAll();
 
     // Audit trail: record that the patient viewed their own record
     $pdo->prepare(
@@ -72,65 +71,179 @@ if ($usingPlaceholder) {
     )->execute([$userId, 'view_own_profile', 'patients', $patient['patient_id'], $_SERVER['REMOTE_ADDR'] ?? null]);
 }
 
-
-$impactOrder = ['high' => 0, 'moderate' => 1, 'low' => 2, 'modifier' => 3];
-foreach ($mutations as &$m) {
-    $m['impact'] = mutation_impact($m['mutation_type']);
-}
-unset($m);
-
-// Chromosomes sort 1-22, then X, Y, MT (not alphabetically)
-$chromosomeRank = fn($c) => ['X' => 23, 'Y' => 24, 'MT' => 25][$c] ?? (int)$c;
-
-// Most important first: by impact, then named genes before Ensembl IDs, then position
-usort($mutations, function ($a, $b) use ($impactOrder, $chromosomeRank) {
-    return [$impactOrder[$a['impact']], !is_named_gene($a['gene_symbol']), $chromosomeRank($a['chromosome']), $a['genomic_position']]
-       <=> [$impactOrder[$b['impact']], !is_named_gene($b['gene_symbol']), $chromosomeRank($b['chromosome']), $b['genomic_position']];
-});
-
+$today           = date('Y-m-d');
 $latestDiagnosis = $diagnoses[0] ?? null;
-$earlierDiagnoses = array_slice($diagnoses, 1);
-$proteinChanging = count(array_filter($mutations, fn($m) => in_array($m['impact'], ['high', 'moderate'], true)));
-$namedGenes = array_values(array_unique(array_map(
-    fn($m) => $m['gene_symbol'],
-    array_filter($mutations, fn($m) => is_named_gene($m['gene_symbol']))
-)));
+$latestSample    = $samples[0] ?? null;
+$stageLabel      = fn($stage) => $stage === 'unknown' ? 'Not recorded' : 'Stage ' . $stage;
 
-$stageLabel = fn($stage) => $stage === 'unknown' ? 'Not recorded' : 'Stage ' . $stage;
+// Upcoming: still to happen and not cancelled or completed
+$upcoming = array_values(array_filter($appointments, fn($a) =>
+    $a['appointment_date'] >= $today && !in_array($a['status'], ['cancelled', 'completed'], true)));
 
-$pageTitle   = 'My results';
+// Next visit is the earliest confirmed one; requests are counted separately
+$nextAppointment = null;
+foreach ($upcoming as $a) {
+    if ($a['status'] === 'confirmed') {
+        $nextAppointment = $a;
+        break;
+    }
+}
+$pendingCount = count(array_filter($upcoming, fn($a) => $a['status'] === 'requested'));
+
+// Calendar shows the month of the next visit, or the current month if there is none
+$calendarStart = $nextAppointment ? new DateTimeImmutable($nextAppointment['appointment_date']) : new DateTimeImmutable('today');
+$monthStart    = $calendarStart->modify('first day of this month');
+$monthPrefix   = $monthStart->format('Y-m-');
+$daysInMonth   = (int)$monthStart->format('t');
+$leadingBlanks = (int)$monthStart->format('N') - 1;   // weeks start on Monday
+
+$byDay = [];
+$monthAppointments = [];
+foreach ($appointments as $a) {
+    if ($a['status'] === 'cancelled') {
+        continue;
+    }
+    $byDay[$a['appointment_date']][] = $a;
+    if (strpos($a['appointment_date'], $monthPrefix) === 0) {
+        $monthAppointments[] = $a;
+    }
+}
+
+$cells = array_merge(array_fill(0, $leadingBlanks, null), range(1, $daysInMonth));
+while (count($cells) % 7 !== 0) {
+    $cells[] = null;
+}
+$weeks = array_chunk($cells, 7);
+
+$pageTitle   = 'Overview';
 $activePage  = 'patient-dashboard';
 $pageStyles  = ['patient-dashboard.css'];
-$pageScripts = ['patient-dashboard.js'];
+$pageScripts = [];
 require __DIR__ . '/../../includes/header.php';
 ?>
 
 <div class="page-header">
     <div>
         <h1>Hello, <?= e($patient['first_name']) ?></h1>
-        <p>Your diagnosis and genetic test results</p>
+        <p>Your appointments, results and records in one place</p>
     </div>
 </div>
 
-<div class="grid-2">
+<nav class="quick-links" aria-label="Quick access">
+    <a class="quick-link" href="appointments.php#book">
+        <span class="quick-link-title">Book an appointment</span>
+        <span class="muted small-text">Request a visit with your care team</span>
+    </a>
+    <a class="quick-link" href="results.php">
+        <span class="quick-link-title">My results</span>
+        <span class="muted small-text">
+            <?= $latestSample && $latestSample['date_detected']
+                ? 'Latest sample tested ' . e(format_date($latestSample['date_detected']))
+                : 'No results yet' ?>
+        </span>
+    </a>
+    <a class="quick-link" href="records.php">
+        <span class="quick-link-title">My records</span>
+        <span class="muted small-text">Documents and history on file</span>
+    </a>
+</nav>
+
+<div class="dash-grid">
+
+    <section class="card" aria-labelledby="next-heading">
+        <div class="card-header">
+            <h2 id="next-heading">Next appointment</h2>
+            <a class="small-text" href="appointments.php">All appointments</a>
+        </div>
+
+        <?php if ($nextAppointment): ?>
+        <p class="next-when">
+            <span class="num"><?= e(format_date($nextAppointment['appointment_date'])) ?></span>
+            <span class="muted">· <?= e(appointment_time_label($nextAppointment['appointment_time'])) ?></span>
+        </p>
+        <p><strong><?= e($nextAppointment['appointment_type']) ?></strong> with <?= e(appointment_care_team($nextAppointment)) ?></p>
+        <p class="muted"><?= e($nextAppointment['location'] ?? 'Location to be confirmed') ?></p>
+        <?php else: ?>
+        <p class="muted">You have no confirmed appointments coming up.</p>
+        <?php endif; ?>
+
+        <?php if ($pendingCount > 0): ?>
+        <p class="small-text muted">
+            <?= $pendingCount ?> <?= $pendingCount === 1 ? 'request is' : 'requests are' ?> waiting to be confirmed.
+        </p>
+        <?php endif; ?>
+    </section>
+
+    <section class="card" aria-labelledby="calendar-heading">
+        <div class="card-header">
+            <h2 id="calendar-heading"><?= e($monthStart->format('F Y')) ?></h2>
+            <span class="cal-legend small-text muted">
+                <span class="cal-dot cal-confirmed" aria-hidden="true"></span> Confirmed
+                <span class="cal-dot cal-requested" aria-hidden="true"></span> Requested
+            </span>
+        </div>
+
+        <table class="cal">
+            <caption class="visually-hidden">Appointments in <?= e($monthStart->format('F Y')) ?></caption>
+            <thead>
+                <tr>
+                    <?php foreach (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as $dow): ?>
+                    <th scope="col"><?= $dow ?></th>
+                    <?php endforeach; ?>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($weeks as $week): ?>
+                <tr>
+                    <?php foreach ($week as $day): ?>
+                        <?php if ($day === null): ?>
+                        <td class="cal-empty"></td>
+                        <?php else:
+                            $key = $monthPrefix . str_pad((string)$day, 2, '0', STR_PAD_LEFT);
+                            $dayAppts = $byDay[$key] ?? [];
+                        ?>
+                        <td class="cal-cell<?= $key === $today ? ' cal-today' : '' ?>">
+                            <span class="cal-day num"><?= $day ?></span>
+                            <?php foreach ($dayAppts as $a): ?>
+                            <span class="cal-dot cal-<?= e($a['status']) ?>" aria-hidden="true"></span>
+                            <?php endforeach; ?>
+                        </td>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+
+        <?php if (!$monthAppointments): ?>
+        <p class="muted small-text cal-list-empty">No appointments this month.</p>
+        <?php else: ?>
+        <ul class="cal-list">
+            <?php foreach ($monthAppointments as $a): ?>
+            <li>
+                <span class="num"><?= e(format_date($a['appointment_date'])) ?></span>
+                <?= e($a['appointment_type']) ?>
+                <span class="muted">· <?= e(appointment_status_label($a['status'])) ?></span>
+            </li>
+            <?php endforeach; ?>
+        </ul>
+        <?php endif; ?>
+    </section>
+
+</div>
+
+<div class="dash-grid">
+
     <section class="card" aria-labelledby="diagnosis-heading">
         <div class="card-header">
             <h2 id="diagnosis-heading">Your diagnosis</h2>
-            <?php if ($latestDiagnosis): ?>
-            <span class="chip <?= $latestDiagnosis['status'] === 'active' ? 'chip-success' : '' ?>">
-                <?= $latestDiagnosis['status'] === 'active' ? 'Active treatment' : 'In remission' ?>
-            </span>
-            <?php endif; ?>
         </div>
 
         <?php if ($latestDiagnosis): ?>
         <dl class="details">
             <div>
                 <dt>Cancer type</dt>
-                <dd class="cancer-type">
-                    <span class="dot dot-<?= e(strtolower($latestDiagnosis['cancer_name'])) ?>" aria-hidden="true"></span>
-                    <?= e($latestDiagnosis['cancer_name']) ?>
-                </dd>
+                <dd><?= e($latestDiagnosis['cancer_name']) ?></dd>
             </div>
             <div>
                 <dt>Stage</dt>
@@ -140,25 +253,22 @@ require __DIR__ . '/../../includes/header.php';
                 <dt>Diagnosed</dt>
                 <dd><?= e(format_date($latestDiagnosis['date_of_diagnosis'])) ?></dd>
             </div>
+            <div>
+                <dt>Status</dt>
+                <dd><?= e(ucfirst(str_replace('_', ' ', $latestDiagnosis['status'] ?? ''))) ?></dd>
+            </div>
         </dl>
-
-        <?php if ($earlierDiagnoses): ?>
-        <h3 class="sub-heading">Earlier diagnoses</h3>
-        <ul class="plain-list">
-            <?php foreach ($earlierDiagnoses as $d): ?>
-            <li><?= e($d['cancer_name']) ?>, <?= e(strtolower($stageLabel($d['stage']))) ?>, <?= e(format_date($d['date_of_diagnosis'])) ?></li>
-            <?php endforeach; ?>
-        </ul>
-        <?php endif; ?>
-
         <?php else: ?>
-        <p class="muted">No diagnosis has been recorded yet.</p>
+        <p class="muted">No diagnosis is recorded yet.</p>
         <?php endif; ?>
+
+        <p class="small-text"><a href="results.php#diagnosis-heading">See full diagnosis and results</a></p>
     </section>
 
     <section class="card" aria-labelledby="details-heading">
         <div class="card-header">
             <h2 id="details-heading">Your details</h2>
+            <a class="small-text" href="settings.php">Settings</a>
         </div>
         <dl class="details">
             <div>
@@ -178,114 +288,9 @@ require __DIR__ . '/../../includes/header.php';
                 <dd><?= e(ucfirst($patient['sex'])) ?></dd>
             </div>
         </dl>
-        <p class="muted small">Please contact care team to update details.</p>
+        <p class="muted small-text">Please contact your care team to update details.</p>
     </section>
+
 </div>
-
-<section class="card" aria-labelledby="results-heading">
-    <div class="card-header">
-        <h2 id="results-heading">Your genetic test results</h2>
-    </div>
-
-    <?php if (!$samples): ?>
-    <p class="muted">No samples have been tested yet. Your results will appear here once they are ready.</p>
-    <?php else: ?>
-
-    <div class="summary">
-        <div class="summary-item">
-            <span class="summary-value num"><?= count($mutations) ?></span>
-            <span class="summary-label">changes found in your genes</span>
-        </div>
-        <div class="summary-item">
-            <span class="summary-value num"><?= $proteinChanging ?></span>
-            <span class="summary-label">change a protein</span>
-        </div>
-        <div class="summary-item">
-            <span class="summary-value num"><?= count($samples) ?></span>
-            <span class="summary-label"><?= count($samples) === 1 ? 'sample tested' : 'samples tested' ?></span>
-        </div>
-    </div>
-
-    <button type="button" class="btn btn-small explainer-toggle" aria-expanded="false" aria-controls="results-explainer">
-        Show explanation
-    </button>
-
-    <div class="explainer" id="results-explainer" hidden>
-        <p>Your tumour sample was compared with a reference human genome. Each row below is one place where the DNA was different.
-        Changes that alter a protein are listed first, because they are the ones most likely to matter.</p>
-        <?php if ($namedGenes): ?>
-        <p>Changes were found in these well-studied cancer genes:
-            <?= implode(', ', array_map(fn($g) => '<strong class="gene">' . e($g) . '</strong>', $namedGenes)) ?>.
-            Your oncologist will explain what these mean for you.</p>
-        <?php endif; ?>
-    </div>
-
-    <ul class="sample-list" aria-label="Samples">
-        <?php foreach ($samples as $s): ?>
-        <li>
-            <span class="mono"><?= e($s['sample_code']) ?></span>
-            <span class="muted">
-                <?= $s['date_detected'] ? 'Tested ' . e(format_date($s['date_detected'])) . ' · ' : '' ?>
-                <?= e($s['mutation_count']) ?> changes
-            </span>
-        </li>
-        <?php endforeach; ?>
-    </ul>
-
-    <div class="table-tools">
-        <label for="impact-filter">Show</label>
-        <select id="impact-filter">
-            <option value="all">All changes (<?= count($mutations) ?>)</option>
-            <option value="protein">Protein-changing only (<?= $proteinChanging ?>)</option>
-        </select>
-    </div>
-
-    <div class="table-wrap">
-        <table id="mutation-table">
-            <thead>
-                <tr>
-                    <th scope="col">Gene</th>
-                    <th scope="col">Chromosome</th>
-                    <th scope="col">Position</th>
-                    <th scope="col">Change</th>
-                    <th scope="col">Type of change</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php foreach ($mutations as $m): ?>
-                <tr data-impact="<?= e($m['impact']) ?>">
-                    <td>
-                        <?php if (is_named_gene($m['gene_symbol'])): ?>
-                        <strong class="gene"><?= e($m['gene_symbol']) ?></strong>
-                        <?php else: ?>
-                        <span class="mono"><?= e($m['gene_symbol']) ?></span>
-                        <?php endif; ?>
-                    </td>
-                    <td><?= e($m['chromosome']) ?></td>
-                    <td class="num"><?= e(number_format((float)$m['genomic_position'])) ?></td>
-                    <td class="mono allele">
-                        <span class="ref"><?= e($m['original_allele'] ?? '-') ?></span>
-                        <span aria-label="changed to">→</span>
-                        <span class="alt"><?= e($m['altered_allele'] ?? '-') ?></span>
-                    </td>
-                    <td><span class="chip impact-<?= e($m['impact']) ?>"><?= e(ucfirst($m['mutation_type'])) ?></span></td>
-                </tr>
-                <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-    <button type="button" class="btn show-more" id="show-more" hidden>Show all changes</button>
-
-    <details class="key">
-        <summary>What do the colours mean?</summary>
-        <ul>
-            <li><span class="chip impact-high">Red</span> likely to stop the protein working</li>
-            <li><span class="chip impact-moderate">Amber</span> changes one part of the protein</li>
-            <li><span class="chip impact-low">Blue</span> unlikely to change the protein</li>
-            <li><span class="chip impact-modifier">Grey</span> outside the part of the gene that makes the protein</li>
-        </ul>
-    </details>
-    <?php endif; ?>
-</section>
 
 <?php require __DIR__ . '/../../includes/footer.php'; ?>

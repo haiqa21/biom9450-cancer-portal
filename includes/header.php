@@ -61,7 +61,9 @@ $pageScripts = $pageScripts ?? [];
 // Side navigation for each role: [page file without .php, label, icon]
 $navItems = [
     'patient' => [
-        ['patient-dashboard', 'My results', 'user'],
+        ['patient-dashboard', 'Overview', 'home'],
+        ['appointments', 'Appointments', 'calendar'],
+        ['results', 'My results', 'user'],
         ['doctors', 'Find a doctor', 'stethoscope'],
         ['records', 'My records', 'file'],
     ],
@@ -88,6 +90,7 @@ $icons = [
     'chart'  => '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     'logout' => '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>',
     'stethoscope' => '<path d="M6 3v6a4 4 0 0 0 8 0V3"/><path d="M4 3h4M12 3h4"/><path d="M10 13v2a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/>',
+'calendar'  => '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
 'file'        => '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 13h8M8 17h8"/>',
 ];
 $icon = function (string $name) use ($icons): string {
@@ -131,7 +134,11 @@ $initials = implode('', array_map(
             <div class="app-user">
                 <span class="role-pill"><?= e(ucfirst($currentUser['role'])) ?></span>
                 <span class="user-name"><?= e($currentUser['name']) ?></span>
+                <?php if ($currentUser['role'] === 'patient'): ?>
+                <a class="avatar avatar-link" href="settings.php" aria-label="Account settings" title="Account settings"><?= e($initials) ?></a>
+                <?php else: ?>
                 <span class="avatar" aria-hidden="true"><?= e($initials) ?></span>
+                <?php endif; ?>
             </div>
         </header>
 

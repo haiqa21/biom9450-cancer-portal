@@ -5,18 +5,35 @@
  *
  *   research_require_login()   who is signed in; sends anyone but a researcher to login.php
  *   cancer_types() / cancer_chip() / CANCER_GROUPS   the 33 TCGA types and their 8 organ groups
- *   PREDICTION_SQL             one row per prediction with its top call, diagnosis and status
+ *   prediction_sql()           one row per prediction with its top call, diagnosis, doctor's
+ *                              assessment and report stage (visible predictions only)
+ *   hidden_patient_ids()       patients researchers may not see (research consent denied)
  *   audit()                    one row in audit_logs
  *
- * HOW THE SCHEMA IS USED (database/schema.sql as it stands)
+ * HOW THE SCHEMA IS USED
  *   - A prediction's DOCTOR is the oncologist who ran it: predictions.user_id.
  *   - The model's CALL is the cancer type with the highest probability in prediction_results.
  *   - The RECORDED DIAGNOSIS is the patient's most recent row in patient_diagnoses; a call is
  *     "correct" when it matches that diagnosis.
- *   - A prediction is REVIEWED once the doctor who ran it has left feedback on it;
- *     until then it is awaiting review.
- *   - Feedback is feedback_rating (1-5, how useful the prediction was) plus comments.
+ *   - The DOCTOR'S INITIAL ASSESSMENT (clinician_assessments) is the oncologist's own call and
+ *     reasoning, made before they look at the model. For a prediction it is the assessment the
+ *     report links to (oncologist_reports.assessment_id), otherwise the predicting doctor's latest
+ *     assessment of that patient.
+ *   - The REPORT STAGE comes from oncologist_reports linked to the prediction
+ *     (oncologist_reports.prediction_id): no report = awaiting report, 'draft', or 'released'.
+ *     Researchers see a report's content only once it is released; a draft is the doctor's work
+ *     in progress.
+ *   - CONSENT (patient_consents, newest row per type wins):
+ *       'research' denied      -> the patient is hidden from every researcher page
+ *       'ai_processing' denied -> the patient's predictions are hidden (they withdrew AI use)
+ *     No row = no objection recorded. TCGA patients have no rows: they consented to research
+ *     use through TCGA. Patients registered in the portal always get a row at registration.
+ *   - Feedback is feedback_rating (1-5, how useful the prediction was) plus comments, from
+ *     oncologists and researchers alike.
  *   - Researchers only see patient IDs, never names, birthdates or sample codes.
+ *   - Tables from the oncologist pages (clinician_assessments, oncologist_reports,
+ *     patient_consents) are optional here: if a database doesn't have them yet, the pages
+ *     show "not recorded" instead of failing.
  */
 
 require_once __DIR__ . '/helpers.php';
@@ -88,13 +105,15 @@ function audit(PDO $pdo, int $userId, string $action, ?string $entityType = null
 
 const CANCER_GROUPS = [
     // key => [label, TCGA codes]   (order = colour order, largest group first)
-    'breast_gyn' => ['Breast and gynaecological', ['BRCA', 'OV', 'UCEC', 'UCS', 'CESC']],
-    'urinary'    => ['Urinary and male reproductive', ['KIRC', 'KIRP', 'KICH', 'BLCA', 'PRAD', 'TGCT']],
-    'digestive'  => ['Digestive', ['COAD', 'READ', 'STAD', 'ESCA', 'PAAD', 'LIHC', 'CHOL']],
+    // The 33 TCGA codes (database/generated), then the 6 names used by seed_tcga.sql and the
+    // logistic-regression mutation model (ml/model.json), so either data set gets colours.
+    'breast_gyn' => ['Breast and gynaecological', ['BRCA', 'OV', 'UCEC', 'UCS', 'CESC', 'Breast']],
+    'urinary'    => ['Urinary and male reproductive', ['KIRC', 'KIRP', 'KICH', 'BLCA', 'PRAD', 'TGCT', 'Kidney']],
+    'digestive'  => ['Digestive', ['COAD', 'READ', 'STAD', 'ESCA', 'PAAD', 'LIHC', 'CHOL', 'Colorectal']],
     'lung_hn'    => ['Lung, head and neck', ['LUAD', 'LUSC', 'MESO', 'HNSC', 'THYM']],
-    'endocrine'  => ['Endocrine and soft tissue', ['THCA', 'ACC', 'PCPG', 'SARC']],
-    'brain'      => ['Brain', ['GBM', 'LGG']],
-    'skin_eye'   => ['Skin and eye', ['SKCM', 'UVM']],
+    'endocrine'  => ['Endocrine and soft tissue', ['THCA', 'ACC', 'PCPG', 'SARC', 'Thyroid']],
+    'brain'      => ['Brain', ['GBM', 'LGG', 'Glioma']],
+    'skin_eye'   => ['Skin and eye', ['SKCM', 'UVM', 'Melanoma']],
     'blood'      => ['Blood and lymph', ['LAML', 'DLBC']],
 ];
 
@@ -174,8 +193,20 @@ function cancer_type_options(PDO $pdo, $selectedId): string
 
 /** predictions.model_used => readable name. Unknown values show as stored. */
 const MODEL_LABELS = [
-    'mutation-v1'   => 'Mutation model v1',
-    'expression-v2' => 'Expression model v2',
+    'mutation-v1'         => 'Mutation model v1',
+    'expression-v2'       => 'Expression model v2',
+    'logreg-mutations-v1' => 'Mutation model (logistic regression)',   // ml/train_mutations.py, run from the oncologist pages
+];
+
+/**
+ * What researchers should keep in mind about each model, shown with every prediction it made.
+ * Figures come from how each model was evaluated (ml/train.py cross-validation,
+ * ml/model_metrics.json for the logistic-regression model).
+ */
+const MODEL_NOTES = [
+    'mutation-v1'         => '33 cancer types from somatic mutations only. 44% accurate in 5-fold cross-validation on TCGA (31% balanced).',
+    'expression-v2'       => '33 cancer types from gene expression. 93.5% accurate in 5-fold cross-validation on TCGA (89% balanced).',
+    'logreg-mutations-v1' => '6 cancer types from mutations in 200 genes. 78% accurate on held-out TCGA test patients.',
 ];
 
 function model_label(string $model): string
@@ -183,17 +214,20 @@ function model_label(string $model): string
     return MODEL_LABELS[$model] ?? $model;
 }
 
-/** Review status of a prediction (see the top of this file). */
-const REVIEW_STATUSES = [
-    'pending'  => 'Awaiting review',
-    'reviewed' => 'Reviewed',
+/**
+ * Report stage of a prediction (see the top of this file), in workflow order.
+ * The chip classes match the oncologist pages (status-report_draft, status-released in app.css).
+ */
+const REPORT_STATUSES = [
+    'pending'  => 'Awaiting report',
+    'draft'    => 'Report draft',
+    'released' => 'Report released',
 ];
 
-function status_chip(bool $reviewed): string
+function status_chip(string $status): string
 {
-    return $reviewed
-        ? '<span class="chip status-reviewed">Reviewed</span>'
-        : '<span class="chip status-pending_review">Awaiting review</span>';
+    $class = ['pending' => 'status-pending_review', 'draft' => 'status-report_draft', 'released' => 'status-released'][$status] ?? 'status-pending_review';
+    return '<span class="chip ' . $class . '">' . e(REPORT_STATUSES[$status] ?? $status) . '</span>';
 }
 
 /** Tick or cross for "did the model's call match the recorded diagnosis". */
@@ -214,25 +248,132 @@ function pct($fraction, int $decimals = 0): string
 }
 
 // ---------------------------------------------------------------------------
+// Optional tables and consent
+// ---------------------------------------------------------------------------
+
+/** Whether a table exists in the current database (cached per request). */
+function table_exists(PDO $pdo, string $table): bool
+{
+    static $cache = [];
+    if (!array_key_exists($table, $cache)) {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
+        $stmt->execute([$table]);
+        $cache[$table] = (int)$stmt->fetchColumn() > 0;
+    }
+    return $cache[$table];
+}
+
+/** Patients whose newest consent of this type is 'denied' (cached per request). */
+function denied_patient_ids(PDO $pdo, string $consentType): array
+{
+    static $cache = [];
+    if (!isset($cache[$consentType])) {
+        $cache[$consentType] = [];
+        if (table_exists($pdo, 'patient_consents')) {
+            $stmt = $pdo->prepare(
+                "SELECT c.patient_id FROM patient_consents c
+                 WHERE c.consent_type = ? AND c.consent_status = 'denied'
+                   AND c.consent_id = (SELECT MAX(c2.consent_id) FROM patient_consents c2
+                                       WHERE c2.patient_id = c.patient_id AND c2.consent_type = c.consent_type)"
+            );
+            $stmt->execute([$consentType]);
+            $cache[$consentType] = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        }
+    }
+    return $cache[$consentType];
+}
+
+/** Patients researchers may not see at all: their newest research consent is 'denied'. */
+function hidden_patient_ids(PDO $pdo): array
+{
+    return denied_patient_ids($pdo, 'research');
+}
+
+/**
+ * SQL condition that leaves out hidden patients, for a patient_id column:
+ *   "... WHERE x = 1" . visible_patients_sql($pdo, 's.patient_id')  ->  " AND s.patient_id NOT IN (4, 9)"
+ * Empty string when nobody is hidden. The ids are integers from the database, so they are safe
+ * to write into the SQL; $prefix lets a caller start the condition with WHERE instead of AND.
+ */
+function visible_patients_sql(PDO $pdo, string $column, string $prefix = ' AND '): string
+{
+    $ids = hidden_patient_ids($pdo);
+    return $ids ? $prefix . $column . ' NOT IN (' . implode(',', $ids) . ')' : '';
+}
+
+// ---------------------------------------------------------------------------
 // One row per prediction
 // ---------------------------------------------------------------------------
-// Use as a derived table:  FROM (PREDICTION_SQL) pv  and filter on its columns:
+// Use as a derived table:  FROM (prediction_sql()) pv  and filter on its columns:
 //   prediction_id, patient_id, doctor_id, model_used, created_at,
-//   top_type_id, top_probability, dx_type_id, correct (1/0/NULL), reviewed (1/0),
+//   top_type_id, top_probability, dx_type_id, correct (1/0/NULL),
+//   status ('pending' | 'draft' | 'released'), reviewed (1 when the report is released, else 0),
+//   report_id (the released report, or the latest draft), assessment_id,
+//   doctor_type_id (the doctor's initial call, NULL if none), doctor_correct (1/0/NULL),
 //   feedback_count
-// The top call is the highest probability for the prediction (ties go to the lower
-// type id); the diagnosis is the patient's most recent patient_diagnoses row.
+// Or add a WHERE straight after it: prediction_sql() . " WHERE p.patient_id = ?"
+// The top call is the highest probability for the prediction (ties go to the lower type id);
+// the diagnosis is the patient's most recent patient_diagnoses row.
+// Predictions of hidden patients (research consent denied) and of patients who withdrew
+// AI consent are left out, so no researcher page can show them.
 
-const PREDICTION_SQL = "
+function prediction_sql(): string
+{
+    global $pdo;
+    $hidden = array_unique(array_merge(hidden_patient_ids($pdo), denied_patient_ids($pdo, 'ai_processing')));
+    $from = $hidden
+        ? '(SELECT * FROM predictions WHERE patient_id IS NULL OR patient_id NOT IN (' . implode(',', $hidden) . ')) p'
+        : 'predictions p';
+
+    if (table_exists($pdo, 'oncologist_reports')) {
+        // per prediction: is any linked report released? which report and assessment to show?
+        $reportJoin = "
+    LEFT JOIN (
+        SELECT r.prediction_id,
+               MAX(r.report_status = 'released') AS released,
+               COALESCE(MAX(CASE WHEN r.report_status = 'released' THEN r.report_id END), MAX(r.report_id)) AS report_id,
+               COALESCE(MAX(CASE WHEN r.report_status = 'released' THEN r.assessment_id END), MAX(r.assessment_id)) AS assessment_id
+        FROM oncologist_reports r
+        WHERE r.prediction_id IS NOT NULL
+        GROUP BY r.prediction_id
+    ) rep ON rep.prediction_id = p.prediction_id";
+        $status = "CASE WHEN rep.released = 1 THEN 'released' WHEN rep.prediction_id IS NOT NULL THEN 'draft' ELSE 'pending' END";
+        $reviewed = 'COALESCE(rep.released, 0)';
+        $reportId = 'rep.report_id';
+        $linkedAssessment = 'rep.assessment_id';
+    } else {
+        $reportJoin = '';
+        $status = "'pending'";
+        $reviewed = '0';
+        $reportId = 'NULL';
+        $linkedAssessment = 'NULL';
+    }
+
+    if (table_exists($pdo, 'clinician_assessments')) {
+        // the assessment the report links to, otherwise the predicting doctor's latest one
+        $assessmentJoin = "
+    LEFT JOIN clinician_assessments ca ON ca.assessment_id = COALESCE($linkedAssessment, (
+        SELECT ca2.assessment_id FROM clinician_assessments ca2
+        WHERE ca2.patient_id = p.patient_id AND ca2.user_id = p.user_id
+        ORDER BY ca2.created_at DESC, ca2.assessment_id DESC LIMIT 1))";
+        $assessment = 'ca.assessment_id AS assessment_id, ca.cancer_type_id AS doctor_type_id,
+           CASE WHEN dx.cancer_type_id IS NULL OR ca.cancer_type_id IS NULL THEN NULL
+                ELSE ca.cancer_type_id = dx.cancer_type_id END AS doctor_correct';
+    } else {
+        $assessmentJoin = '';
+        $assessment = 'NULL AS assessment_id, NULL AS doctor_type_id, NULL AS doctor_correct';
+    }
+
+    return "
     SELECT p.prediction_id, p.patient_id, p.user_id AS doctor_id, p.model_used, p.created_at,
            top.cancer_type_id AS top_type_id, top.prediction_probability AS top_probability,
            dx.cancer_type_id AS dx_type_id,
            CASE WHEN dx.cancer_type_id IS NULL THEN NULL
                 ELSE top.cancer_type_id = dx.cancer_type_id END AS correct,
-           EXISTS (SELECT 1 FROM feedback f
-                   WHERE f.prediction_id = p.prediction_id AND f.user_id = p.user_id) AS reviewed,
+           $status AS status, $reviewed AS reviewed, $reportId AS report_id,
+           $assessment,
            (SELECT COUNT(*) FROM feedback f WHERE f.prediction_id = p.prediction_id) AS feedback_count
-    FROM predictions p
+    FROM $from
     LEFT JOIN (
         SELECT prediction_id, cancer_type_id, prediction_probability
         FROM (SELECT pr.*, ROW_NUMBER() OVER (PARTITION BY pr.prediction_id
@@ -246,8 +387,9 @@ const PREDICTION_SQL = "
                                              ORDER BY d.date_of_diagnosis DESC, d.diagnosis_id DESC) AS rn
               FROM patient_diagnoses d) ranked
         WHERE rn = 1
-    ) dx ON dx.patient_id = p.patient_id
+    ) dx ON dx.patient_id = p.patient_id$reportJoin$assessmentJoin
 ";
+}
 
 /** Model versions that have predictions, newest run first. */
 function model_versions(PDO $pdo): array

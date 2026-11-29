@@ -4,11 +4,11 @@
  * One oncologist: who they are, their patients, and the feedback they've given the model.
  *
  *   1. Profile          name, speciality, institution, account created
- *   2. Tiles            patients, predictions, reviews done, awaiting review,
+ *   2. Tiles            patients, predictions, reports released, awaiting a report,
  *                       model matched diagnosis %, average rating given
  *   3. How they rated the model   their 1-5 ratings -> #chart-doctor-ratings
  *   4. Patients         de-identified, 20 per page
- *   5. Review history   their feedback, newest first, 20 per page, filter by whether
+ *   5. Feedback history their feedback, newest first, 20 per page, filter by whether
  *                       the model matched the diagnosis
  *
  * A missing or invalid id, or the id of someone who isn't an oncologist, shows the
@@ -60,7 +60,7 @@ if (!$doctor) {
 $doctorName = 'Dr ' . $doctor['first_name'] . ' ' . $doctor['last_name'];
 $pageTitle = $doctorName;
 
-// Review history filter: did the model's call match the recorded diagnosis?
+// Feedback history filter: did the model's call match the recorded diagnosis?
 $matchOptions = ['yes' => 'Model matched', 'no' => 'Model did not match'];
 $match = array_key_exists($_GET['match'] ?? '', $matchOptions) ? $_GET['match'] : '';
 
@@ -70,8 +70,9 @@ $match = array_key_exists($_GET['match'] ?? '', $matchOptions) ? $_GET['match'] 
 $stmt = $pdo->prepare(
     "SELECT COUNT(DISTINCT patient_id) AS patients, COUNT(*) AS predictions,
             SUM(reviewed) AS reviews, SUM(1 - reviewed) AS awaiting,
-            AVG(CASE WHEN model_used = ? THEN correct END) AS model_acc
-     FROM (" . PREDICTION_SQL . " WHERE p.user_id = ?) pv"
+            AVG(CASE WHEN model_used = ? THEN correct END) AS model_acc,
+            AVG(doctor_correct) AS doctor_acc, SUM(assessment_id IS NOT NULL) AS assessed
+     FROM (" . prediction_sql() . " WHERE p.user_id = ?) pv"
 );
 $stmt->execute([$latestModel, $doctorId]);
 $tiles = $stmt->fetch();
@@ -88,7 +89,7 @@ $avgRating = $ratingTotal ? array_sum(array_map(fn($r, $n) => $r * $n, array_key
 // ---------------------------------------------------------------------------
 // 4. Patients they've run predictions for
 // ---------------------------------------------------------------------------
-$stmt = $pdo->prepare('SELECT COUNT(DISTINCT patient_id) FROM predictions WHERE user_id = ?');
+$stmt = $pdo->prepare('SELECT COUNT(DISTINCT patient_id) FROM predictions WHERE user_id = ?' . visible_patients_sql($pdo, 'patient_id'));
 $stmt->execute([$doctorId]);
 $patientTotal = (int)$stmt->fetchColumn();
 $patientPage = page_number('ppage', $patientTotal, ROWS_PER_PAGE);
@@ -96,7 +97,7 @@ $patientPage = page_number('ppage', $patientTotal, ROWS_PER_PAGE);
 $stmt = $pdo->prepare(
     "SELECT p.patient_id, p.birthdate, p.sex, dx.cancer_type_id, dx.stage, dx.status,
             (SELECT COUNT(*) FROM samples s WHERE s.patient_id = p.patient_id) AS samples
-     FROM (SELECT DISTINCT patient_id FROM predictions WHERE user_id = ?) mine
+     FROM (SELECT DISTINCT patient_id FROM predictions WHERE user_id = ?" . visible_patients_sql($pdo, 'patient_id') . ") mine
      JOIN patients p ON p.patient_id = mine.patient_id
      LEFT JOIN (SELECT * FROM (SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.patient_id
                                                               ORDER BY d.date_of_diagnosis DESC, d.diagnosis_id DESC) AS rn
@@ -111,16 +112,16 @@ $patients = $stmt->fetchAll(PDO::FETCH_UNIQUE);
 if ($patients) {
     $ids = implode(',', array_map('intval', array_keys($patients)));
     foreach ($pdo->query("SELECT * FROM (SELECT pv.*, ROW_NUMBER() OVER (PARTITION BY pv.patient_id ORDER BY pv.created_at DESC) AS rn
-                                       FROM (" . PREDICTION_SQL . " WHERE p.patient_id IN ($ids)) pv) latest
+                                       FROM (" . prediction_sql() . " WHERE p.patient_id IN ($ids)) pv) latest
                           WHERE rn = 1") as $row) {
         $patients[$row['patient_id']]['latest'] = $row;
     }
 }
 
 // ---------------------------------------------------------------------------
-// 5. Review history: this doctor's feedback, newest first
+// 5. Feedback history: this doctor's feedback, newest first
 // ---------------------------------------------------------------------------
-$historyFrom = "FROM feedback f JOIN (" . PREDICTION_SQL . ") pv ON pv.prediction_id = f.prediction_id
+$historyFrom = "FROM feedback f JOIN (" . prediction_sql() . ") pv ON pv.prediction_id = f.prediction_id
                 WHERE f.user_id = ?" . ($match === 'yes' ? ' AND pv.correct = 1' : ($match === 'no' ? ' AND pv.correct = 0' : ''));
 $stmt = $pdo->prepare("SELECT COUNT(*) $historyFrom");
 $stmt->execute([$doctorId]);
@@ -172,17 +173,23 @@ require __DIR__ . '/../../includes/header.php';
         <span class="tile-value"><?= number_format($tiles['predictions']) ?></span>
         <span class="tile-label">Predictions run</span>
     </a>
-    <a class="tile tile-link" href="#reviews-heading">
+    <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=released&amp;doctor=<?= $doctorId ?>">
         <span class="tile-value"><?= number_format((int)$tiles['reviews']) ?></span>
-        <span class="tile-label">Reviews done</span>
+        <span class="tile-label">Reports released</span>
     </a>
-    <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=pending&amp;doctor=<?= $doctorId ?>">
+    <a class="tile tile-link" href="research-predictions.php?tab=all&amp;status=unreleased&amp;doctor=<?= $doctorId ?>">
         <span class="tile-value"><?= number_format((int)$tiles['awaiting']) ?></span>
-        <span class="tile-label">Awaiting their review</span>
+        <span class="tile-label">Awaiting their report</span>
     </a>
     <div class="tile">
         <span class="tile-value"><?= pct($tiles['model_acc']) ?></span>
         <span class="tile-label">Model matched their patients' diagnosis</span>
+    </div>
+    <!-- The doctor's own initial call (clinician_assessments), made before seeing the model -->
+    <div class="tile">
+        <span class="tile-value"><?= pct($tiles['doctor_acc']) ?></span>
+        <span class="tile-label">Their own initial assessment matched</span>
+        <span class="muted small-text"><?= number_format((int)$tiles['assessed']) ?> predictions with an assessment</span>
     </div>
 </div>
 
@@ -259,7 +266,7 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= $p['stage'] && $p['stage'] !== 'unknown' ? e($p['stage']) : '<span class="muted">Not recorded</span>' ?></td>
                     <td><?= dx_status_chip($p['status'] ?? null) ?></td>
                     <td class="num"><?= number_format($p['samples']) ?></td>
-                    <td><?= $latest ? status_chip((bool)$latest['reviewed']) : '<span class="muted">None</span>' ?></td>
+                    <td><?= $latest ? status_chip($latest['status']) : '<span class="muted">None</span>' ?></td>
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$patients): ?>
@@ -273,11 +280,11 @@ require __DIR__ . '/../../includes/header.php';
 </section>
 
 <!-- ===================================================================
-     5. Review history: every review this doctor has left, newest first
+     5. Feedback history: every rating this doctor has left, newest first
      =================================================================== -->
 <section class="card" aria-labelledby="reviews-heading">
     <div class="card-header">
-        <h2 id="reviews-heading">Review history</h2>
+        <h2 id="reviews-heading">Feedback history</h2>
     </div>
 
     <!-- Filter by whether the model matched. Keeps the id and the patients page; resets rpage. -->

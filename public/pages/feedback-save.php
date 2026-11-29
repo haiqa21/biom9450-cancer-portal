@@ -44,9 +44,10 @@ if (!hash_equals(csrf_token(), (string)($_POST['csrf_token'] ?? ''))) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. The prediction exists
+// 4. The prediction exists and the researcher may see it
 // ---------------------------------------------------------------------------
-$stmt = $pdo->prepare('SELECT prediction_id FROM predictions WHERE prediction_id = ?');
+// visible to researchers: not a patient who said no to research or withdrew AI use
+$stmt = $pdo->prepare('SELECT prediction_id FROM (' . prediction_sql() . ' WHERE p.prediction_id = ?) pv');
 $stmt->execute([$predictionId]);
 if (!$stmt->fetch()) {
     http_response_code(400);

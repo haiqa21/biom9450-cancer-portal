@@ -4,12 +4,17 @@
  * A read-only, DE-IDENTIFIED view of one patient for researchers.
  *
  *   1. Header             "Patient 48" + chips: age, sex, cancer type, stage, status
- *   2. Care team          oncologists who have run predictions for the patient
- *   3. Journey            diagnosis, predictions and reviews in order -> #chart-patient-timeline
+ *   2. Care team          oncologists assigned to the patient or who have run predictions for them
+ *   3. Journey            diagnosis, doctor's assessments, predictions, released reports and
+ *                         feedback in order -> #chart-patient-timeline
  *   4. Diagnoses          cancer type, diagnosed (month + year), stage, status
  *   5. Mutations summary  counts by impact level                       -> #chart-patient-impact
  *   6. Mutations          20 per page, filter by impact and gene, most serious first
- *   7. Predictions        every model run for the patient, newest first
+ *   7. Assessments and reports  each doctor's initial call and reasoning (clinician_assessments)
+ *                         and every RELEASED report (oncologist_reports); drafts are only counted
+ *   8. Predictions        every model run for the patient, newest first
+ *
+ * A patient whose newest research consent is 'denied' gets the "not available" page.
  *
  * De-identification: no name, birthdate, contact details or sample code (the TCGA
  * sample code identifies the donor). Samples show as "Sample 1", diagnosis dates as
@@ -39,6 +44,9 @@ $patientId = (int)($_GET['id'] ?? 0);
 $stmt = $pdo->prepare('SELECT patient_id, birthdate, sex FROM patients WHERE patient_id = ?');
 $stmt->execute([$patientId]);
 $patient = $stmt->fetch();
+if ($patient && in_array($patientId, hidden_patient_ids($pdo), true)) {
+    $patient = false;      // said no to research use: same page as an unknown id, so nothing is revealed
+}
 
 // Breadcrumb: Doctor detail links here with &doctor=<user_id>
 $fromDoctor = null;
@@ -57,7 +65,7 @@ if (!$patient) {
     <nav class="breadcrumb" aria-label="Breadcrumb"><a href="researcher-dashboard.php">Dashboard</a></nav>
     <section class="card not-available">
         <h1>This patient isn't available</h1>
-        <p class="muted">The link may be wrong, or the patient's record no longer exists.</p>
+        <p class="muted">The link may be wrong, the patient's record may no longer exist, or the patient hasn't agreed to research use.</p>
         <a class="btn" href="researcher-dashboard.php#patients-heading">Back to patients</a>
     </section>
     <?php
@@ -82,6 +90,19 @@ $stmt = $pdo->prepare("SELECT pr.user_id, pr.first_name, pr.last_name, COUNT(*) 
                        ORDER BY runs DESC, pr.last_name");
 $stmt->execute([$patientId]);
 $careTeam = $stmt->fetchAll();
+if (table_exists($pdo, 'oncologist_patients')) {
+    // assigned oncologists who haven't run a prediction yet
+    $stmt = $pdo->prepare("SELECT pr.user_id, pr.first_name, pr.last_name, 0 AS runs
+                           FROM oncologist_patients op JOIN professionals pr ON pr.user_id = op.user_id
+                           WHERE op.patient_id = ? AND op.assignment_status = 'active' ORDER BY pr.last_name");
+    $stmt->execute([$patientId]);
+    $known = array_column($careTeam, 'user_id');
+    foreach ($stmt->fetchAll() as $doc) {
+        if (!in_array($doc['user_id'], $known)) {
+            $careTeam[] = $doc;
+        }
+    }
+}
 
 // Samples, numbered in date order ("Sample 1"), never shown by sample_code
 $stmt = $pdo->prepare('SELECT sample_id, date_detected FROM samples WHERE patient_id = ?
@@ -97,7 +118,7 @@ $sampleIds = array_keys($sampleNumber);
 // Predictions and the reviews of them
 // ---------------------------------------------------------------------------
 $stmt = $pdo->prepare("SELECT pv.*, pr.first_name, pr.last_name
-                       FROM (" . PREDICTION_SQL . " WHERE p.patient_id = ?) pv
+                       FROM (" . prediction_sql() . " WHERE p.patient_id = ?) pv
                        JOIN professionals pr ON pr.user_id = pv.doctor_id
                        ORDER BY pv.created_at DESC");
 $stmt->execute([$patientId]);
@@ -108,6 +129,32 @@ $stmt = $pdo->prepare("SELECT f.created_at, f.feedback_rating, p.model_used
                        WHERE p.patient_id = ?");
 $stmt->execute([$patientId]);
 $reviews = $stmt->fetchAll();
+
+// ---------------------------------------------------------------------------
+// Doctors' initial assessments and reports (tables from the oncologist workflow; optional)
+// ---------------------------------------------------------------------------
+$assessments = [];
+if (table_exists($pdo, 'clinician_assessments')) {
+    $stmt = $pdo->prepare('SELECT ca.assessment_id, ca.user_id, ca.cancer_type_id, ca.assessment_reasoning,
+                                  ca.supporting_findings, ca.created_at, pr.first_name, pr.last_name
+                           FROM clinician_assessments ca LEFT JOIN professionals pr ON pr.user_id = ca.user_id
+                           WHERE ca.patient_id = ? ORDER BY ca.created_at DESC, ca.assessment_id DESC');
+    $stmt->execute([$patientId]);
+    $assessments = $stmt->fetchAll();
+}
+$reports = [];
+if (table_exists($pdo, 'oncologist_reports')) {
+    // every report, but only released ones are shown in full; a draft is the doctor's work in progress
+    $stmt = $pdo->prepare('SELECT r.report_id, r.user_id, r.assessment_id, r.prediction_id, r.report_title,
+                                  r.report_summary, r.report_status, r.created_at, r.released_at, pr.first_name, pr.last_name
+                           FROM oncologist_reports r LEFT JOIN professionals pr ON pr.user_id = r.user_id
+                           WHERE r.patient_id = ? ORDER BY COALESCE(r.released_at, r.created_at) DESC, r.report_id DESC');
+    $stmt->execute([$patientId]);
+    $reports = $stmt->fetchAll();
+}
+$releasedReports = array_values(array_filter($reports, fn($r) => $r['report_status'] === 'released'));
+$draftCount = count($reports) - count($releasedReports);
+$visiblePredictionIds = array_map('intval', array_column($predictions, 'prediction_id'));   // AI-withdrawn ones are already left out
 
 // ---------------------------------------------------------------------------
 // 3. Journey: days since the first diagnosis, so no real dates appear in the chart
@@ -122,7 +169,16 @@ foreach ($predictions as $p) {
 }
 foreach ($reviews as $r) {
     $events[] = ['date' => $r['created_at'], 'type' => 'review',
-                 'label' => 'Reviewed (' . $r['feedback_rating'] . '/5, ' . model_label($r['model_used']) . ')'];
+                 'label' => 'Oncologist feedback (' . $r['feedback_rating'] . '/5, ' . model_label($r['model_used']) . ')'];
+}
+foreach ($assessments as $a) {
+    $events[] = ['date' => $a['created_at'], 'type' => 'assessment',
+                 'label' => 'Initial assessment: ' . ($types[(int)$a['cancer_type_id']]['code'] ?? '?') . ' (Dr ' . $a['last_name'] . ')'];
+}
+foreach ($reports as $r) {
+    if ($r['report_status'] === 'released' && $r['released_at']) {
+        $events[] = ['date' => $r['released_at'], 'type' => 'report', 'label' => 'Report released: ' . $r['report_title']];
+    }
 }
 usort($events, fn($a, $b) => strcmp($a['date'], $b['date']));
 $firstDay = $events ? new DateTime(substr($events[0]['date'], 0, 10)) : null;
@@ -412,7 +468,61 @@ require __DIR__ . '/../../includes/header.php';
 </section>
 
 <!-- ===================================================================
-     7. Predictions, newest first
+     7. Assessments and reports: the doctor's initial call (before the model) and the
+        final report once released. Drafts are counted but never shown.
+     =================================================================== -->
+<section class="card" aria-labelledby="reports-heading">
+    <div class="card-header">
+        <h2 id="reports-heading">Assessments and reports</h2>
+        <?php if ($draftCount): ?>
+        <span class="muted small-text"><?= $draftCount ?> report draft<?= $draftCount === 1 ? '' : 's' ?> in progress (not shown until released)</span>
+        <?php endif; ?>
+    </div>
+
+    <div class="grid-2 report-columns">
+        <div>
+            <h3>Doctor's initial assessment</h3>
+            <?php foreach ($assessments as $a): ?>
+            <article class="assessment">
+                <p class="assessment-call"><?= cancer_chip($types[(int)$a['cancer_type_id']] ?? null) ?>
+                    <span class="muted small-text">Dr <?= e($a['first_name'] . ' ' . $a['last_name']) ?> · <?= e(format_month($a['created_at'])) ?></span></p>
+                <p class="report-text"><?= nl2br(e($a['assessment_reasoning'])) ?></p>
+                <?php if ($a['supporting_findings']): ?>
+                <p class="report-text muted"><strong>Supporting findings:</strong> <?= nl2br(e($a['supporting_findings'])) ?></p>
+                <?php endif; ?>
+            </article>
+            <?php endforeach; ?>
+            <?php if (!$assessments): ?>
+            <p class="muted">No initial assessment recorded.</p>
+            <?php endif; ?>
+        </div>
+        <div>
+            <h3>Released reports</h3>
+            <?php foreach ($releasedReports as $r): ?>
+            <article class="assessment">
+                <p class="assessment-call"><strong><?= e($r['report_title']) ?></strong>
+                    <?= status_chip('released') ?></p>
+                <p class="muted small-text">Dr <?= e($r['first_name'] . ' ' . $r['last_name']) ?> · released <?= e(format_month($r['released_at'] ?? $r['created_at'])) ?>
+                    <?php if ($r['prediction_id'] && in_array((int)$r['prediction_id'], $visiblePredictionIds, true)): ?>
+                    · <a href="research-prediction.php?id=<?= (int)$r['prediction_id'] ?>">Linked prediction</a>
+                    <?php elseif (!$r['prediction_id']): ?>
+                    · written without AI
+                    <?php endif; ?>
+                </p>
+                <?php if ($r['report_summary']): ?>
+                <p class="report-text"><?= nl2br(e($r['report_summary'])) ?></p>
+                <?php endif; ?>
+            </article>
+            <?php endforeach; ?>
+            <?php if (!$releasedReports): ?>
+            <p class="muted">No report released yet.</p>
+            <?php endif; ?>
+        </div>
+    </div>
+</section>
+
+<!-- ===================================================================
+     8. Predictions, newest first
      =================================================================== -->
 <section class="card" aria-labelledby="predictions-heading">
     <div class="card-header">
@@ -443,7 +553,7 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= cancer_chip($types[(int)$p['top_type_id']] ?? null) ?></td>
                     <td class="num"><?= pct($p['top_probability']) ?></td>
                     <td><?= correct_mark($p['correct'] === null ? null : (bool)$p['correct']) ?></td>
-                    <td><?= status_chip((bool)$p['reviewed']) ?></td>
+                    <td><?= status_chip($p['status']) ?></td>
                     <td class="num"><?= (int)$p['feedback_count'] ?></td>
                     <td><a href="research-prediction.php?id=<?= (int)$p['prediction_id'] ?>">Compare</a></td>
                 </tr>

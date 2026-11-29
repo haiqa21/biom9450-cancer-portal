@@ -3,7 +3,7 @@ session_start();
 require_once __DIR__ . '/../../includes/db.php';
 
 //Only signed-in patients may view this page 
-if (empty($_SESSION['user_id']) || ($SESSION['role'] ?? '') !== 'patient') {
+if (empty($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'patient') {
     header('Location: login.php');
     exit();
 }
