@@ -180,3 +180,19 @@ function appointment_time_label(?string $time): string
 {
     return $time ? date('g:i a', strtotime($time)) : 'Time to be confirmed';
 }
+
+/**
+ * Path from the page being shown back to public/pages/, so shared files and links work from
+ * any folder: '' for public/pages/login.php, '../' for public/pages/researcher/model-performance.php.
+ *   e.g. a stylesheet at pages_root() . 'styles/app.css', or header('Location: ' . pages_root() . 'login.php')
+ */
+function pages_root(): string
+{
+    $pagesDir = realpath(__DIR__ . '/../public/pages');
+    $script   = realpath($_SERVER['SCRIPT_FILENAME'] ?? '');
+    if ($pagesDir === false || $script === false || strpos($script, $pagesDir) !== 0) {
+        return '';
+    }
+    $relative = str_replace('\\', '/', substr($script, strlen($pagesDir) + 1));   // e.g. researcher/model-performance.php
+    return str_repeat('../', substr_count($relative, '/'));
+}

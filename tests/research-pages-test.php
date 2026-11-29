@@ -5,7 +5,8 @@
  * Checks that every researcher page loads, shows the right data, only lets researchers in,
  * handles bad input safely, and that the feedback form saves and updates correctly.
  *
- * RUN (from the repository folder, with MySQL running in XAMPP and the database loaded):
+ * RUN (from the repository folder, with MySQL running in XAMPP and the database loaded).
+ * The researcher pages are in public/pages/researcher/:
  *
  *     C:\xampp\php\php.exe tests\research-pages-test.php
  *
@@ -13,6 +14,7 @@
  * doesn't need to be running. To test through Apache instead, pass the address of the pages:
  *
  *     C:\xampp\php\php.exe tests\research-pages-test.php --base=http://localhost/biom9450-cancer-portal/public/pages
+ *     (--base is the public/pages folder; the test adds researcher/ itself)
  *
  * Other options:  --port=8765   use a different port for the built-in server
  *                 --verbose     print every check, not just failures
@@ -131,6 +133,10 @@ class Browser
     /** @return array{status:int, headers:array<string,string>, body:string, location:?string} */
     public function request(string $method, string $path, array $form = []): array
     {
+        // researcher pages live in public/pages/researcher/; tests name them by file name
+        if (preg_match('/^(research-|researcher-dashboard|model-performance|my-feedback|feedback-save)/', $path)) {
+            $path = 'researcher/' . $path;
+        }
         $headers = ['User-Agent: research-pages-test'];
         if ($this->cookies) {
             $headers[] = 'Cookie: ' . implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($this->cookies), $this->cookies));
@@ -445,15 +451,15 @@ $oncologistEmail = (string)$pdo->query("SELECT u.email FROM users u JOIN profess
 
 $pages = [
     // path => [expected <h1> (start of), chart slots expected]
-    'researcher-dashboard.php'                             => ['Welcome back', ['chart-pipeline', 'chart-group-accuracy', 'chart-genes']],
-    'research-doctors.php'                                 => ['Doctors', ['chart-doctor-accuracy']],
-    "research-doctor.php?id={$ids['oncologist']}"          => ['Dr ', ['chart-doctor-ratings']],
-    "research-patient.php?id={$ids['patient']}"            => ["Patient {$ids['patient']}", ['chart-patient-timeline', 'chart-patient-impact']],
-    'research-predictions.php'                             => ['Predictions', []],
-    "research-prediction.php?id={$ids['prediction']}"      => ['Patient ', ['chart-probabilities']],
-    'model-performance.php'                                => ['Model performance', ['chart-confusion', 'chart-version-accuracy', 'chart-type-accuracy', 'chart-calibration']],
+    'researcher/researcher-dashboard.php'                  => ['Welcome back', ['chart-pipeline', 'chart-group-accuracy', 'chart-genes']],
+    'researcher/research-doctors.php'                      => ['Doctors', ['chart-doctor-accuracy']],
+    "researcher/research-doctor.php?id={$ids['oncologist']}" => ['Dr ', ['chart-doctor-ratings']],
+    "researcher/research-patient.php?id={$ids['patient']}" => ["Patient {$ids['patient']}", ['chart-patient-timeline', 'chart-patient-impact']],
+    'researcher/research-predictions.php'                  => ['Predictions', []],
+    "researcher/research-prediction.php?id={$ids['prediction']}" => ['Patient ', ['chart-probabilities']],
+    'researcher/model-performance.php'                     => ['Model performance', ['chart-confusion', 'chart-version-accuracy', 'chart-type-accuracy', 'chart-calibration']],
     // (model-performance.php also has Wakana's chart-test-* slots when ml/model_metrics.json exists)
-    'my-feedback.php'                                      => ['My feedback', []],
+    'researcher/my-feedback.php'                           => ['My feedback', []],
 ];
 
 // ===========================================================================
@@ -552,6 +558,20 @@ check('the chart script and stylesheet are served', function () use ($browser) {
     contains($css['body'], '.viz-tip', 'chart styles in app.css');
 });
 
+check('from the researcher/ folder, every stylesheet, script and nav link loads', function () use ($browser, $bodies) {
+    $page = $bodies['researcher/researcher-dashboard.php'] ?? '';
+    ok($page !== '', 'dashboard did not load');
+    preg_match_all('/<link rel="stylesheet" href="([^"]+)"|<script src="([^"]+)"|<a href="([^"#?]+\.php)" class="nav-link/', $page, $m);
+    $urls = array_filter(array_merge($m[1], $m[2], $m[3]), fn($u) => $u !== '' && !str_starts_with($u, 'http'));
+    ok(count($urls) >= 8, 'expected the shared styles, the chart script and the nav links');
+    foreach ($urls as $u) {
+        // a URL relative to public/pages/researcher/: resolve "../" against that folder
+        $path = str_starts_with($u, '../') ? substr($u, 3) : 'researcher/' . $u;
+        $r = $browser->get($path);
+        ok(in_array($r['status'], [200, 302, 303], true), "$u (from researcher/) gives {$r['status']}");
+    }
+});
+
 check('researchers never see patient names, birthdates or sample codes', function () use ($pdo, $bodies, $ids) {
     $p = $pdo->prepare('SELECT first_name, last_name, birthdate FROM patients WHERE patient_id = ?');
     $p->execute([$ids['patient']]);
@@ -559,7 +579,7 @@ check('researchers never see patient names, birthdates or sample codes', functio
     $s = $pdo->prepare('SELECT sample_code FROM samples WHERE patient_id = ? LIMIT 1');
     $s->execute([$ids['patient']]);
     $code = $s->fetchColumn();
-    $page = $bodies["research-patient.php?id={$ids['patient']}"] ?? '';
+    $page = $bodies["researcher/research-patient.php?id={$ids['patient']}"] ?? '';
     ok($page !== '', 'patient page did not load');
     ok(!str_contains($page, $patient['first_name'] . ' ' . $patient['last_name']), 'patient name shown');
     ok(!str_contains($page, $patient['birthdate']), 'birthdate shown');
@@ -587,7 +607,7 @@ section('5. Pages agree with the database');
 $latestModel = model_versions($pdo)[0] ?? null;
 
 check('dashboard tiles: patients, samples and report counts', function () use ($bodies, $count, $pdo) {
-    $page = $bodies['researcher-dashboard.php'];
+    $page = $bodies['researcher/researcher-dashboard.php'];
     same((float)$count('SELECT COUNT(*) FROM patients p' . visible_patients_sql($pdo, 'p.patient_id', ' WHERE ')), tile_value($page, 'Patients'), 'Patients tile');
     same((float)$count('SELECT COUNT(*) FROM samples s' . visible_patients_sql($pdo, 's.patient_id', ' WHERE ')), tile_value($page, 'Samples'), 'Samples tile');
     same((float)$count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.reviewed = 0'), tile_value($page, 'without a released report'), 'Awaiting report tile');
@@ -595,14 +615,14 @@ check('dashboard tiles: patients, samples and report counts', function () use ($
 });
 
 check('dashboard: Prediction timeline counts per model add up to all visible predictions', function () use ($charts, $count) {
-    $models = $charts['researcher-dashboard.php']['chart-pipeline']['models'];
+    $models = $charts['researcher/researcher-dashboard.php']['chart-pipeline']['models'];
     $total = array_sum(array_map(fn($m) => $m['pending'] + $m['draft'] + $m['released'], $models));
     same($count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv'), $total, 'awaiting + draft + released');
     same($count('SELECT COUNT(DISTINCT model_used) FROM predictions'), count($models), 'model versions');
 });
 
 check('dashboard: organ-group accuracy matches the latest model', function () use ($charts, $pdo, $latestModel) {
-    $data = $charts['researcher-dashboard.php']['chart-group-accuracy'];
+    $data = $charts['researcher/researcher-dashboard.php']['chart-group-accuracy'];
     same($latestModel, $data['model'], 'model');
     same(8, count($data['groups']), 'groups');
     $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . prediction_sql() . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
@@ -614,7 +634,7 @@ check('dashboard: organ-group accuracy matches the latest model', function () us
 });
 
 check('dashboard: gene chart counts are real patient counts', function () use ($charts, $pdo) {
-    $data = $charts['researcher-dashboard.php']['chart-genes'];
+    $data = $charts['researcher/researcher-dashboard.php']['chart-genes'];
     ok(isset($data['group_patients']) && count($data['group_patients']) === 8, 'group_patients missing');
     same($pdo->query('SELECT COUNT(DISTINCT patient_id) FROM patient_diagnoses')->fetchColumn() + 0,
          array_sum($data['group_patients']), 'patients across groups');
@@ -631,17 +651,17 @@ check('dashboard: gene chart counts are real patient counts', function () use ($
 });
 
 check('doctors page: one entry per oncologist, with counts matching the database', function () use ($charts, $pdo, $count) {
-    $docs = $charts['research-doctors.php']['chart-doctor-accuracy']['doctors'];
+    $docs = $charts['researcher/research-doctors.php']['chart-doctor-accuracy']['doctors'];
     same($count("SELECT COUNT(*) FROM professionals WHERE professional_type = 'oncologist'"), count($docs), 'doctors');
     foreach ($docs as $d) {
-        same($count('SELECT COUNT(*) FROM predictions WHERE user_id = ? AND model_used = ?', [$d['id'], $charts['research-doctors.php']['chart-doctor-accuracy']['model']]),
+        same($count('SELECT COUNT(*) FROM predictions WHERE user_id = ? AND model_used = ?', [$d['id'], $charts['researcher/research-doctors.php']['chart-doctor-accuracy']['model']]),
              $d['n'], "predictions for {$d['name']}");
         ok($d['model_pct'] === null || ($d['model_pct'] >= 0 && $d['model_pct'] <= 100), "{$d['name']}: accuracy out of range");
     }
 });
 
 check('doctors page: name search suggests every oncologist', function () use ($bodies, $pdo) {
-    $page = $bodies['research-doctors.php'];
+    $page = $bodies['researcher/research-doctors.php'];
     contains($page, 'list="doctor-names"', 'name field linked to suggestions');
     foreach ($pdo->query("SELECT first_name, last_name FROM professionals WHERE professional_type = 'oncologist'") as $d) {
         contains($page, '<option value="' . e($d['first_name'] . ' ' . $d['last_name']) . '">', "suggestion for {$d['first_name']} {$d['last_name']}");
@@ -650,13 +670,13 @@ check('doctors page: name search suggests every oncologist', function () use ($b
 });
 
 check('doctor detail: ratings chart matches their feedback', function () use ($charts, $ids, $count) {
-    $ratings = $charts["research-doctor.php?id={$ids['oncologist']}"]['chart-doctor-ratings']['ratings'];
+    $ratings = $charts["researcher/research-doctor.php?id={$ids['oncologist']}"]['chart-doctor-ratings']['ratings'];
     same([1, 2, 3, 4, 5], array_column($ratings, 'rating'), 'ratings listed');
     same($count('SELECT COUNT(*) FROM feedback WHERE user_id = ?', [$ids['oncologist']]), array_sum(array_column($ratings, 'count')), 'reviews');
 });
 
 check('patient record: journey and impact chart match the database', function () use ($charts, $ids, $count, $pdo) {
-    $page = $charts["research-patient.php?id={$ids['patient']}"];
+    $page = $charts["researcher/research-patient.php?id={$ids['patient']}"];
     $events = $page['chart-patient-timeline']['events'];
     same($count('SELECT COUNT(*) FROM predictions WHERE patient_id = ?', [$ids['patient']]),
          count(array_filter($events, fn($e) => $e['type'] === 'model')), 'model runs on the journey');
@@ -673,7 +693,7 @@ check('patient record: journey and impact chart match the database', function ()
 });
 
 check('prediction page: probabilities cover every type, add to 100% and are highest first', function () use ($charts, $ids, $pdo) {
-    $data = $charts["research-prediction.php?id={$ids['prediction']}"]['chart-probabilities'];
+    $data = $charts["researcher/research-prediction.php?id={$ids['prediction']}"]['chart-probabilities'];
     same(33, count($data['cancer_types']), 'types');
     near(100.0, array_sum($data['probabilities']), 1.0, 'total probability (%)');
     $values = array_map(fn($c) => $data['probabilities'][$c], $data['cancer_types']);
@@ -687,7 +707,7 @@ check('prediction page: probabilities cover every type, add to 100% and are high
 });
 
 check('model performance: accuracy, balanced accuracy and counts match the database', function () use ($bodies, $charts, $pdo, $latestModel) {
-    $page = $bodies['model-performance.php'];
+    $page = $bodies['researcher/model-performance.php'];
     $stmt = $pdo->prepare('SELECT COUNT(*), AVG(correct) FROM (' . prediction_sql() . ') pv WHERE model_used = ? AND dx_type_id IS NOT NULL');
     $stmt->execute([$latestModel]);
     [$n, $acc] = $stmt->fetch(PDO::FETCH_NUM);
@@ -699,7 +719,7 @@ check('model performance: accuracy, balanced accuracy and counts match the datab
     $stmt->execute([$latestModel]);
     near(round((float)$stmt->fetchColumn() * 100, 1), (float)tile_value($page, 'Balanced accuracy'), 0.05, 'Balanced accuracy tile (%)');
 
-    $c = $charts['model-performance.php'];
+    $c = $charts['researcher/model-performance.php'];
     $cells = $c['chart-confusion']['cells'];
     same(8, count($cells), 'confusion rows');
     same((int)$n, array_sum(array_map('array_sum', $cells)), 'confusion matrix total');

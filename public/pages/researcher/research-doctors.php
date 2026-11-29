@@ -14,7 +14,7 @@
  * patients are always de-identified.
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 
@@ -130,7 +130,7 @@ $sortHeader = function (string $key) use ($columns, $sort, $dir): string {
          . e($text) . $arrow . '</a></th>';
 };
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <div class="page-header">
@@ -276,4 +276,4 @@ require __DIR__ . '/../../includes/header.php';
     <?= pager('page', $doctorPage, DOCTORS_PER_PAGE, $doctorTotal, 'doctors-table-heading', 'doctors') ?>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

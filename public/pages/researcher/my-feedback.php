@@ -10,7 +10,7 @@
  *   3. Table     10 per page, newest first; Edit opens the comparison page's form
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 $me = $currentUser['user_id'];
@@ -71,7 +71,7 @@ $rows = $stmt->fetchAll();
 
 audit($pdo, $me, 'view_my_feedback');
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <div class="page-header">
@@ -186,4 +186,4 @@ require __DIR__ . '/../../includes/header.php';
     <?= pager('p', $feedbackPage, FEEDBACK_PER_PAGE, $total, 'list-heading', 'entries') ?>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

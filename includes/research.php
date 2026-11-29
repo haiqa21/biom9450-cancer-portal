@@ -1,7 +1,7 @@
 <?php
 /*
- * Shared by every researcher page (research-*.php, researcher-dashboard.php,
- * model-performance.php, my-feedback.php, feedback-save.php).
+ * Shared by every researcher page: everything in public/pages/researcher/
+ * (research-*.php, researcher-dashboard.php, model-performance.php, my-feedback.php, feedback-save.php).
  *
  *   research_require_login()   who is signed in; sends anyone but a researcher to login.php
  *   cancer_types() / cancer_chip() / CANCER_GROUPS   the 33 TCGA types and their 8 organ groups
@@ -57,7 +57,7 @@ function research_require_login(): array
     require_once __DIR__ . '/db.php';
 
     if (empty($_SESSION['user_id'])) {
-        header('Location: login.php');
+        header('Location: ' . pages_root() . 'login.php');
         exit();
     }
 
@@ -69,7 +69,7 @@ function research_require_login(): array
     $stmt->execute([$_SESSION['user_id']]);
     $row = $stmt->fetch();
     if (!$row) {
-        header('Location: login.php');
+        header('Location: ' . pages_root() . 'login.php');
         exit();
     }
 

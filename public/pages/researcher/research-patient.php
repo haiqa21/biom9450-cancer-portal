@@ -21,7 +21,7 @@
  * month + year, and the journey counts days since the first diagnosis.
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 
@@ -60,7 +60,7 @@ if (ctype_digit($_GET['doctor'] ?? '')) {
 if (!$patient) {
     http_response_code(404);
     $pageTitle = 'Patient not available';
-    require __DIR__ . '/../../includes/header.php';
+    require __DIR__ . '/../../../includes/header.php';
     ?>
     <nav class="breadcrumb" aria-label="Breadcrumb"><a href="researcher-dashboard.php">Dashboard</a></nav>
     <section class="card not-available">
@@ -69,7 +69,7 @@ if (!$patient) {
         <a class="btn" href="researcher-dashboard.php#patients-heading">Back to patients</a>
     </section>
     <?php
-    require __DIR__ . '/../../includes/footer.php';
+    require __DIR__ . '/../../../includes/footer.php';
     exit();
 }
 $pageTitle = 'Patient ' . $patientId;
@@ -253,7 +253,7 @@ $allele = fn(?string $a) => $a === null ? '…' : (strlen($a) > 12 ? substr($a, 
 
 audit($pdo, $currentUser['user_id'], 'view_patient_record', 'patients', $patientId);
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <!-- ===================================================================
@@ -566,4 +566,4 @@ require __DIR__ . '/../../includes/header.php';
     </div>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

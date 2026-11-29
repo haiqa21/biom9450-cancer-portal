@@ -15,7 +15,7 @@
  * includes/research.php (prediction_sql()).
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 $me = $currentUser['user_id'];
@@ -160,7 +160,7 @@ $sortHeader = function (string $key) use ($sortable, $sort, $dir): string {
          . e($sortable[$key][0]) . $arrow . '</a></th>';
 };
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <div class="page-header">
@@ -332,4 +332,4 @@ require __DIR__ . '/../../includes/header.php';
     <?= pager('p', $predictionPage, PREDICTIONS_PER_PAGE, $total, 'results-heading', 'predictions') ?>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

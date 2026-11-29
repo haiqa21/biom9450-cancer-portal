@@ -12,7 +12,7 @@
  * show when it was last saved).
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 // ---------------------------------------------------------------------------
 // 1. POST only

@@ -19,7 +19,7 @@
  * How the schema is used (status, doctor, correct call): see includes/research.php.
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 
@@ -340,7 +340,7 @@ $relatedList = function (array $people) use ($types): string {
     return $html;
 };
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <!-- ===================================================================
@@ -772,4 +772,4 @@ require __DIR__ . '/../../includes/header.php';
     </div>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

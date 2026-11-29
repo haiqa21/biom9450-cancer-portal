@@ -38,15 +38,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         session_regenerate_id(true);   // new session id on sign-in, so an old one can't be reused
         $_SESSION['user_id'] = $user['user_id'];
-        $_SESSION['role'] = $user['role'];
+        // the account type they signed in as: 'patient', 'oncologist' or 'researcher'
+        // (the query above already checked a professional really is that type)
+        $_SESSION['role'] = $role;
 
         // Redirect based on their role
         if ($role === 'patient') {
             header('Location: patient-dashboard.php');
         } elseif ($role === 'oncologist') {
-            header('Location: oncologist-dashboard.php');
+            header('Location: oncologist/oncologist-dashboard.php');
         } else {
-            header('Location: researcher-dashboard.php');
+            header('Location: researcher/researcher-dashboard.php');
         }
         exit();
 
@@ -147,4 +149,4 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             });
         </script>
     </body>
-</html>
+</html>

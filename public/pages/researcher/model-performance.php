@@ -23,7 +23,7 @@
  * big types; balanced accuracy weighs every type equally.
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 
@@ -162,7 +162,7 @@ $versus = array_map('intval', $stmt->fetch());
 //    missing or broken the section shows a short message instead of crashing the page.
 // ---------------------------------------------------------------------------
 $testMetrics = null;
-$metricsFile = __DIR__ . '/../../ml/model_metrics.json';
+$metricsFile = __DIR__ . '/../../../ml/model_metrics.json';
 if (is_readable($metricsFile)) {
     $decoded = json_decode(file_get_contents($metricsFile), true);
     if (is_array($decoded) && isset($decoded['cancer_types'], $decoded['per_type'],
@@ -182,7 +182,7 @@ audit($pdo, $currentUser['user_id'], 'view_model_performance', null, null, $_SER
 $predictionsLink = fn(int $dxType, int $call) => 'research-predictions.php?' . http_build_query(
     ['tab' => 'all', 'version' => $version, 'dx' => $dxType, 'cancer' => $call]);
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <div class="page-header">
@@ -821,4 +821,4 @@ require __DIR__ . '/../../includes/header.php';
     <?php endif; ?>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

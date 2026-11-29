@@ -15,7 +15,7 @@
  * "not available" state.
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 
@@ -45,7 +45,7 @@ $doctor = $stmt->fetch();
 if (!$doctor) {
     http_response_code(404);
     $pageTitle = 'Doctor not available';
-    require __DIR__ . '/../../includes/header.php';
+    require __DIR__ . '/../../../includes/header.php';
     ?>
     <nav class="breadcrumb" aria-label="Breadcrumb"><a href="research-doctors.php">Doctors</a></nav>
     <section class="card not-available">
@@ -54,7 +54,7 @@ if (!$doctor) {
         <a class="btn" href="research-doctors.php">Back to doctors</a>
     </section>
     <?php
-    require __DIR__ . '/../../includes/footer.php';
+    require __DIR__ . '/../../../includes/footer.php';
     exit();
 }
 $doctorName = 'Dr ' . $doctor['first_name'] . ' ' . $doctor['last_name'];
@@ -139,7 +139,7 @@ $reviews = $stmt->fetchAll();
 
 audit($pdo, $currentUser['user_id'], 'view_doctor', 'professionals', $doctorId);
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <!-- ===================================================================
@@ -342,4 +342,4 @@ require __DIR__ . '/../../includes/header.php';
     <?= pager('rpage', $reviewPage, ROWS_PER_PAGE, $reviewTotal, 'reviews-heading', 'reviews') ?>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

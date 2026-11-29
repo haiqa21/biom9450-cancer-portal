@@ -3,12 +3,15 @@
  * Shared page header: <head>, top bar and side navigation.
  * Not used by pages without the app shell (login, forgot password, logout).
  *
- * Usage, at the top of a page in public/pages/:
+ * Usage, at the top of a page in public/pages/ or one of its folders (researcher/, ...):
  *
  *     $pageTitle  = 'My results';                 // browser tab title
  *     $activePage = 'patient-dashboard';          // highlights the matching nav link
- *     $pageStyles = ['patient-dashboard.css'];    // optional, extra files in styles/
- *     $pageScripts = ['patient-dashboard.js'];    // optional, extra files in js/
+ *     $pageStyles = ['patient-dashboard.css'];    // optional, extra files in public/pages/styles/
+ *     $pageScripts = ['patient-dashboard.js'];    // optional, extra files in public/pages/js/
+ *
+ * Styles, scripts and links are written relative to the page (pages_root() in helpers.php),
+ * so the same header works for public/pages/x.php and public/pages/researcher/x.php.
  *     require __DIR__ . '/../../includes/header.php';
  *     ... page content ...
  *     require __DIR__ . '/../../includes/footer.php';
@@ -23,10 +26,11 @@ require_once __DIR__ . '/helpers.php';
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
+$root = pages_root();   // '' or '../': prefix for everything in public/pages/
 
 if (!isset($currentUser)) {
     if (empty($_SESSION['user_id'])) {
-        header('Location: login.php');
+        header('Location: ' . $root . 'login.php');
         exit();
     }
 
@@ -58,7 +62,8 @@ $activePage  = $activePage  ?? '';
 $pageStyles  = $pageStyles  ?? [];
 $pageScripts = $pageScripts ?? [];
 
-// Side navigation for each role: [page file without .php, label, icon]
+// Side navigation for each role: [page path from public/pages/ without .php, label, icon].
+// A page highlights its link by setting $activePage to the file name (e.g. 'model-performance').
 $navItems = [
     'patient' => [
         ['patient-dashboard', 'Overview', 'home'],
@@ -68,17 +73,17 @@ $navItems = [
         ['records', 'My records', 'file'],
     ],
     'oncologist' => [
-        ['oncologist-dashboard', 'Dashboard', 'home'],
-        ['new-patient', 'New patient', 'plus'],
-        ['prediction', 'Predictions', 'target'],
+        ['oncologist/oncologist-dashboard', 'Dashboard', 'home'],
+        ['oncologist/register-patient', 'New patient', 'plus'],
+        ['oncologist/patients', 'Patients', 'user'],
     ],
     // Researchers read de-identified data and give feedback
     'researcher' => [
-        ['researcher-dashboard', 'Dashboard', 'home'],
-        ['research-doctors', 'Doctors', 'stethoscope'],
-        ['research-predictions', 'Predictions', 'target'],
-        ['model-performance', 'Model performance', 'chart'],
-        ['my-feedback', 'My feedback', 'file'],
+        ['researcher/researcher-dashboard', 'Dashboard', 'home'],
+        ['researcher/research-doctors', 'Doctors', 'stethoscope'],
+        ['researcher/research-predictions', 'Predictions', 'target'],
+        ['researcher/model-performance', 'Model performance', 'chart'],
+        ['researcher/my-feedback', 'My feedback', 'file'],
     ],
 ][$currentUser['role']] ?? [];
 
@@ -114,20 +119,20 @@ $initials = implode('', array_map(
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
-        <link rel="stylesheet" href="styles/palette.css">
-        <link rel="stylesheet" href="styles/app.css">
+        <link rel="stylesheet" href="<?= $root ?>styles/palette.css">
+        <link rel="stylesheet" href="<?= $root ?>styles/app.css">
         <?php foreach ($pageStyles as $style): ?>
-        <link rel="stylesheet" href="styles/<?= e($style) ?>">
+        <link rel="stylesheet" href="<?= $root ?>styles/<?= e($style) ?>">
         <?php endforeach; ?>
         <?php foreach ($pageScripts as $script): ?>
-        <script src="js/<?= e($script) ?>" defer></script>
+        <script src="<?= $root ?>js/<?= e($script) ?>" defer></script>
         <?php endforeach; ?>
     </head>
     <body>
         <a class="skip-link" href="#main">Skip to content</a>
 
         <header class="app-header">
-            <a class="app-brand" href="<?= e(($navItems[0][0] ?? 'index') . '.php') ?>">
+            <a class="app-brand" href="<?= e($root . ($navItems[0][0] ?? 'index') . '.php') ?>">
                 <span class="brand-mark" aria-hidden="true"></span>
                 <span>CancerInsight</span>
             </a>
@@ -136,7 +141,7 @@ $initials = implode('', array_map(
                 <span class="role-pill"><?= e(ucfirst($currentUser['role'])) ?></span>
                 <span class="user-name"><?= e($currentUser['name']) ?></span>
                 <?php if ($currentUser['role'] === 'patient'): ?>
-                <a class="avatar avatar-link" href="settings.php" aria-label="Account settings" title="Account settings"><?= e($initials) ?></a>
+                <a class="avatar avatar-link" href="<?= $root ?>settings.php" aria-label="Account settings" title="Account settings"><?= e($initials) ?></a>
                 <?php else: ?>
                 <span class="avatar" aria-hidden="true"><?= e($initials) ?></span>
                 <?php endif; ?>
@@ -146,8 +151,9 @@ $initials = implode('', array_map(
         <div class="app-shell">
             <nav class="app-nav" aria-label="Main">
                 <?php foreach ($navItems as [$page, $label, $iconName]): ?>
-                <a href="<?= e($page) ?>.php" class="nav-link<?= $page === $activePage ? ' active' : '' ?>"
-                   <?= $page === $activePage ? 'aria-current="page"' : '' ?>>
+                <?php $isActive = basename($page) === $activePage; ?>
+                <a href="<?= e($root . $page) ?>.php" class="nav-link<?= $isActive ? ' active' : '' ?>"
+                   <?= $isActive ? 'aria-current="page"' : '' ?>>
                     <?= $icon($iconName) ?>
                     <span><?= e($label) ?></span>
                 </a>
@@ -155,7 +161,7 @@ $initials = implode('', array_map(
 
                 <span class="nav-spacer"></span>
 
-                <a href="logout.php" class="nav-link">
+                <a href="<?= $root ?>logout.php" class="nav-link">
                     <?= $icon('logout') ?>
                     <span>Log out</span>
                 </a>

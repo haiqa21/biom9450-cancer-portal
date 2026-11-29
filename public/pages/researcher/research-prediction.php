@@ -20,7 +20,7 @@
  *   6. My feedback     rating 1-5 + comment (#feedback-form), posted to feedback-save.php
  */
 
-require_once __DIR__ . '/../../includes/research.php';
+require_once __DIR__ . '/../../../includes/research.php';
 
 $currentUser = research_require_login();       // also connects: $pdo
 $me = $currentUser['user_id'];
@@ -58,7 +58,7 @@ unset($_SESSION['flash'], $_SESSION['form_errors'], $_SESSION['form_old']);
 if (!$prediction) {
     http_response_code(404);
     $pageTitle = 'Prediction not available';
-    require __DIR__ . '/../../includes/header.php';
+    require __DIR__ . '/../../../includes/header.php';
     ?>
     <nav class="breadcrumb" aria-label="Breadcrumb"><a href="research-predictions.php">Predictions</a></nav>
     <section class="card not-available">
@@ -67,7 +67,7 @@ if (!$prediction) {
         <a class="btn" href="research-predictions.php">Back to predictions</a>
     </section>
     <?php
-    require __DIR__ . '/../../includes/footer.php';
+    require __DIR__ . '/../../../includes/footer.php';
     exit();
 }
 $patientId = (int)$prediction['patient_id'];
@@ -126,8 +126,8 @@ $dxId = $diagnosis ? (int)$diagnosis['cancer_type_id'] : null;
 // so they get no flag and no weights card.
 $threshold = null;
 $geneWeights = [];
-if ($prediction['model_used'] === 'logreg-mutations-v1' && is_readable(__DIR__ . '/../../includes/predictor.php')) {
-    require_once __DIR__ . '/../../includes/predictor.php';
+if ($prediction['model_used'] === 'logreg-mutations-v1' && is_readable(__DIR__ . '/../../../includes/predictor.php')) {
+    require_once __DIR__ . '/../../../includes/predictor.php';
     $model = load_model();
     $topCode = $typeOf($prediction['top_type_id'])['code'] ?? null;
     if ($model !== null && $topCode !== null && isset($model['weights'][$topCode])) {
@@ -220,7 +220,7 @@ audit($pdo, $me, 'view_prediction', 'predictions', $predictionId);
 
 $typeOf = fn($id) => $id === null ? null : ($types[(int)$id] ?? null);
 
-require __DIR__ . '/../../includes/header.php';
+require __DIR__ . '/../../../includes/header.php';
 ?>
 
 <!-- ===================================================================
@@ -595,4 +595,4 @@ require __DIR__ . '/../../includes/header.php';
     </form>
 </section>
 
-<?php require __DIR__ . '/../../includes/footer.php'; ?>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>
