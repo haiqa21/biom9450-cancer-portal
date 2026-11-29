@@ -106,9 +106,10 @@ $totalPatients = count($patients);
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CancerInsight | Patient Directory</title>
 
-    <link rel="stylesheet" href="../style/app.css">
+    <link rel="stylesheet" href="../styles/palette.css">
+    <link rel="stylesheet" href="../styles/app.css">
     <link rel="stylesheet" href="../style/oncologist/TCGA.css">
-    <link rel="stylesheet" href="../style/oncologist/dashboard.css">
+    <link rel="stylesheet" href="../styles/dashboard.css">
 </head>
 <body>
 

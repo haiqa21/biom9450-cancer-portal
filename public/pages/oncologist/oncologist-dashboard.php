@@ -186,7 +186,7 @@ $fullName = $doctor['first_name'] . ' ' . $doctor['last_name'];
 
     <title>CancerInsight | Clinical Workspace</title>
 
-    <link rel="stylesheet" href="../style/oncologist-dashboard.css">
+    <link rel="stylesheet" href="../styles/dashboard.css">
 </head>
 
 <body>

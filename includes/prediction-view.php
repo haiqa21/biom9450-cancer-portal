@@ -3,7 +3,8 @@
  * the probability for each cancer type, the confidence flag, and the genes
  * behind the call. Used by the researcher comparison page and the clinician view.*/
 
-require_once __DIR__ . '/predictor.php';   // load_model() for the threshold and gene weights
+require_once __DIR__ . '/predictor.php';
+require_once __DIR__ . '/consent.php';   // load_model() for the threshold and gene weights
 
 // Returns the prediction as an array, or null when it doesn't exist or the patient hasn't agreed to 
 //AI use (researchers must not see it then).
@@ -14,11 +15,15 @@ function load_prediction_view(PDO $pdo, int $predictionId): ?array
         'SELECT pr.prediction_id, pr.patient_id, pr.model_used, pr.created_at
          FROM predictions pr
          JOIN patients p ON p.patient_id = pr.patient_id
-         WHERE pr.prediction_id = ? AND p.ai_consent = 1'
+         WHERE pr.prediction_id = ?'
     );
     $stmt->execute([$predictionId]);
     $prediction = $stmt->fetch();
     if ($prediction === false) {
+        return null;
+    }
+    // Researchers must not see predictions unless the patient currently agrees to AI analysis
+    if (!consent_granted($pdo, (int)$prediction['patient_id'], 'ai_processing')) {
         return null;
     }
 

@@ -9,6 +9,7 @@
 
 
 require_once __DIR__ . '/predictor.php';
+require_once __DIR__ . '/consent.php';
 // saved in the predictions.model used so results can be traced to the model that made them.
 //Change it whenever the model.json is trained.
 const MODEL_VERSION = 'logreg-mutations-v1';
@@ -18,17 +19,15 @@ const MODEL_VERSION = 'logreg-mutations-v1';
 function run_and_save_prediction(PDO $pdo, int $patientId, int$userId): array
 {
 
-//Consent check on the server. Hiding a button is not enough.
-$stmt = $pdo->prepare('SELECT ai_consent FROM patients WHERE patient_id =?');
+// Consent check on the server. Hiding a button is not enough.
+$stmt = $pdo->prepare('SELECT patient_id FROM patients WHERE patient_id = ?');
 $stmt->execute([$patientId]);
-$patient = $stmt->fetch();
-if ($patient === false){
-    return['ok'=> false, 'error' => 'Patient not found.'];
+if ($stmt->fetch() === false) {
+    return ['ok' => false, 'error' => 'Patient not found.'];
 }
 
-if ((int)$patient['ai_consent'] !== 1){
-    return ['ok' => false, 'error' => 'This patient has not agreed to AI analysis, so the model 
-    was not run'];
+if (!consent_granted($pdo, $patientId, 'ai_processing')) {
+    return ['ok' => false, 'error' => 'This patient has not agreed to AI analysis, so the model was not run.'];
 }
 
 //The patients mutations; gene name, mutation id and allele frequency
@@ -44,7 +43,7 @@ $stmt = $pdo->prepare(
     $stmt->execute([$patientId]);
     $mutations = $stmt->fetchAll();
     if(!$mutations){
-        return ['ok'=> false, 'error' => 'This patient has no recorded muatations, so the model cannot run.'];
+        return ['ok'=> false, 'error' => 'This patient has no recorded mutations, so the model cannot run.'];
     }
     $result = predict_cancer_type(array_unique(array_column($mutations,'gene_symbol')));
     if ($result === null){
