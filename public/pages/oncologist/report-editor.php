@@ -344,22 +344,14 @@ try {
 }
 ?>
 
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Report Editor | CancerInsight</title>
-
-    <link rel="stylesheet" href="../styles/palette.css">
-    <link rel="stylesheet" href="../styles/app.css">
-</head>
-
-<body>
-
-<main class="page-container">
+<?php
+$pageTitle  = 'Report editor';
+$activePage = 'patients';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="patients.php">Patients</a> / <a href="patient-details.php?id=<?= (int) $patient_id ?>"><?= h($patient['first_name'] . ' ' . $patient['last_name']) ?></a></nav>
 
     <h1>Clinical Report Editor</h1>
 
@@ -442,6 +434,7 @@ try {
 
         <?php else: ?>
 
+            <div class="prediction-grid">
             <?php foreach ($predictions as $prediction): ?>
 
                 <article class="record-card">
@@ -474,6 +467,7 @@ try {
                 </article>
 
             <?php endforeach; ?>
+            </div>
 
         <?php endif; ?>
 
@@ -687,13 +681,13 @@ try {
                     <?php if ($report['report_status'] === 'draft'): ?>
 
     <p>
-        <a href="report-editor.php?patient_id=<?= (int) $patient_id ?>&edit=<?= (int) $report['report_id'] ?>">
+        <a class="ci-button ci-button-quiet" href="report-editor.php?patient_id=<?= (int) $patient_id ?>&edit=<?= (int) $report['report_id'] ?>">
             Edit Draft
         </a>
     </p>
 
     <p>
-        <a href="release-report.php?report_id=<?= (int) $report['report_id'] ?>">
+        <a class="ci-button" href="release-page.php?report_id=<?= (int) $report['report_id'] ?>">
             Release Report
         </a>
     </p>
@@ -719,8 +713,5 @@ try {
             Back to Patient Details
         </a>
     </p>
-
-</main>
-
-</body>
-</html>
+</div>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

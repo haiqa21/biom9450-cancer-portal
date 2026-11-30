@@ -177,33 +177,13 @@ unset($_SESSION['flash']);
 $fullName = $doctor['first_name'] . ' ' . $doctor['last_name'];
 ?>
 
-<!doctype html>
-<html lang="en">
-
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-
-    <title>CancerInsight | Clinical Workspace</title>
-
-    <link rel="stylesheet" href="../styles/dashboard.css">
-</head>
-
-<body>
-
-<header class="header">
-    <div class="brand">
-        CancerInsight
-        <small>CLINICAL INTELLIGENCE</small>
-    </div>
-
-    <div class="header-right">
-        <span>Dr. <?= h($fullName) ?></span>
-        <a href="../logout.php">Log out</a>
-    </div>
-</header>
-
-<main class="wrap">
+<?php
+$pageTitle  = 'Clinical workspace';
+$activePage = 'oncologist-dashboard';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
 
     <section class="welcome">
         <div>
@@ -760,7 +740,7 @@ $fullName = $doctor['first_name'] . ' ' . $doctor['last_name'];
         Information shown is not a substitute for clinical judgement.
     </p>
 
-</main>
+</div>
 
 <script>
     const search = document.getElementById('patientSearch');
@@ -773,6 +753,4 @@ $fullName = $doctor['first_name'] . ' ' . $doctor['last_name'];
         });
     });
 </script>
-
-</body>
-</html>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

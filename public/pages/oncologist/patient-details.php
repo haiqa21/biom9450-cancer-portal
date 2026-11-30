@@ -209,22 +209,17 @@ try {
     exit('Unable to load patient details. Please try again later.');
 }
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Patient Details | CancerInsight</title>
-    <link rel="stylesheet" href="../styles/palette.css">
-    <link rel="stylesheet" href="../styles/app.css">
-    <link rel="stylesheet" href="../styles/dashboard.css">
-    <link rel="stylesheet" href="../styles/patient-details.css">
-</head>
-<body>
-<main class="patient-details-page">
+<?php
+$pageTitle  = 'Patient record';
+$activePage = 'patients';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
     <a href="patients.php" class="back-link">&larr; Back to Patient Directory</a>
     <header class="patient-header">
         <div><p class="eyebrow">PATIENT RECORD</p><h1><?= h($patient['first_name'] . ' ' . $patient['last_name']) ?></h1><p>Patient ID: <?= h($patient['patient_id']) ?></p></div>
+        <a class="ci-button" href="report-editor.php?patient_id=<?= (int)$patient['patient_id'] ?>">Reports</a>
     </header>
 
     <section class="details-section">
@@ -270,7 +265,7 @@ try {
             <?php foreach ($samples as $sample): ?><article class="record-card"><h3>Sample: <?= h($sample['sample_code']) ?></h3><p>Date detected: <?= h(formatDate($sample['date_detected'])) ?></p>
                 <?php $sampleMutations = $mutationsBySample[$sample['sample_id']] ?? []; ?>
                 <?php if (!$sampleMutations): ?><p>No mutations recorded for this sample.</p><?php else: ?>
-                    <div class="table-wrapper"><table><thead><tr><th>Gene</th><th>Chromosome</th><th>Position</th><th>Mutation</th><th>Type</th><th>Clinical Significance</th><th>Allele Frequency</th></tr></thead><tbody>
+                    <div class="table-wrapper table-scroll"><table><thead><tr><th>Gene</th><th>Chromosome</th><th>Position</th><th>Mutation</th><th>Type</th><th>Clinical Significance</th><th>Allele Frequency</th></tr></thead><tbody>
                         <?php foreach ($sampleMutations as $mutation): ?><tr>
                             <td><?= h($mutation['gene_symbol']) ?></td><td><?= h($mutation['chromosome']) ?></td><td><?= h($mutation['genomic_position']) ?></td>
                             <td><?= h($mutation['original_allele'] ?? '-') ?> &rarr; <?= h($mutation['altered_allele'] ?? '-') ?></td><td><?= h($mutation['mutation_type']) ?></td>
@@ -319,7 +314,7 @@ try {
         <?php elseif (!$hasAssessment): ?><p>Record your independent clinical assessment before AI prediction results are displayed.</p>
         <?php elseif (!$aiPredictions): ?><p>No AI predictions have been generated for this patient yet.</p>
         <?php else: ?><p>AI-generated results are shown for review and are not a substitute for clinical judgement.</p>
-            <?php foreach ($aiPredictions as $prediction): ?><article class="record-card"><h3><?= h($prediction['cancer_name']) ?> (<?= h($prediction['cancer_code']) ?>)</h3><p><strong>Probability:</strong> <?= h(number_format((float)$prediction['prediction_probability'] * 100, 2)) ?>%</p><p><strong>Model:</strong> <?= h($prediction['model_used']) ?></p><p><strong>Generated:</strong> <?= h(formatDate($prediction['created_at'])) ?></p></article><?php endforeach; ?>
+            <div class="prediction-grid"><?php foreach ($aiPredictions as $prediction): ?><article class="record-card"><h3><?= h($prediction['cancer_name']) ?> (<?= h($prediction['cancer_code']) ?>)</h3><p><strong>Probability:</strong> <?= h(number_format((float)$prediction['prediction_probability'] * 100, 2)) ?>%</p><p><strong>Model:</strong> <?= h($prediction['model_used']) ?></p><p><strong>Generated:</strong> <?= h(formatDate($prediction['created_at'])) ?></p></article><?php endforeach; ?></div>
 
             <!-- Feedback on each prediction (same form as the researchers'; they see doctors' feedback) -->
             <h3>Your feedback on AI predictions</h3>
@@ -335,7 +330,5 @@ try {
         <?php endif; ?>
     </section>
     <p class="note">CancerInsight is a research and workflow prototype. Information shown is not a substitute for clinical judgement.</p>
-</main>
-</body>
-</html>
-
+</div>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

@@ -203,39 +203,13 @@ function selected($name, $value, $default = ''): string {
 }
 ?>
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>CancerInsight | Register Patient</title>
-    <link rel="stylesheet" href="../style/clinical.css">
-</head>
-<body>
-
-<header class="clinical-header">
-    <div class="brand">
-        <div class="brand-mark">C</div>
-        <div>
-            <h1>CancerInsight</h1>
-            <span>Clinical Intelligence</span>
-        </div>
-    </div>
-
-    <div class="header-actions">
-        <div class="doctor-profile">
-            <div class="doctor-avatar"><?= h(strtoupper(substr($oncologist['first_name'], 0, 1))) ?></div>
-            <div class="doctor-info">
-                <strong>Dr. <?= h($oncologist['first_name'] . ' ' . $oncologist['last_name']) ?></strong>
-                <span><?= h($oncologist['speciality'] ?: 'Oncologist') ?></span>
-            </div>
-        </div>
-
-        <a class="logout-link" href="../logout.php">Log out</a>
-    </div>
-</header>
-
-<main class="clinical-dashboard">
+<?php
+$pageTitle  = 'Register a patient';
+$activePage = 'register-patient';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
     <section class="welcome-section">
         <div>
             <p class="eyebrow">CLINICAL WORKSPACE</p>
@@ -243,12 +217,6 @@ function selected($name, $value, $default = ''): string {
             <p class="welcome-description">Create a patient account and add their clinical information.</p>
         </div>
     </section>
-
-    <nav class="ci-nav">
-        <a href="oncologist-dashboard.php">Dashboard</a>
-        <a href="patients.php">Patients</a>
-        <a href="register-patient.php">Register Patient</a>
-    </nav>
 
     <?php if ($success): ?>
         <section class="panel">
@@ -436,7 +404,5 @@ function selected($name, $value, $default = ''): string {
             <button type="submit" class="ci-button">Register Patient</button>
         </form>
     <?php endif; ?>
-</main>
-
-</body>
-</html>
+</div>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>
