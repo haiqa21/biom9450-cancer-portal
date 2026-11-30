@@ -40933,3 +40933,5 @@ INSERT INTO patient_mutations (sample_id, mutation_id, allele_frequency) VALUES
 (713, 18278, 0.6571);
 
 COMMIT;
+-- Patients who agrred to ai analysis 3= breast, 557 = melanoma 61%
+UPDATE patients SET ai_consent = 1 WHERE patient_id IN (3, 557);
