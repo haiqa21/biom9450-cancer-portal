@@ -1,3 +1,0 @@
-
-SHOW tables;
-DESCRIBE mutations;

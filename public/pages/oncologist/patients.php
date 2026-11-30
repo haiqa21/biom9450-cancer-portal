@@ -1,7 +1,7 @@
 <?php
 session_start();
 
-require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../../includes/db.php';
 
 // --------------------------------------------------
 // Authentication
@@ -99,44 +99,13 @@ $patients = $stmt->fetchAll(PDO::FETCH_ASSOC);
 $totalPatients = count($patients);
 
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>CancerInsight | Patient Directory</title>
-
-    <link rel="stylesheet" href="../styles/palette.css">
-    <link rel="stylesheet" href="../styles/app.css">
-    <link rel="stylesheet" href="../style/oncologist/TCGA.css">
-    <link rel="stylesheet" href="../styles/dashboard.css">
-</head>
-<body>
-
-<header class="clinical-header">
-    <div class="brand">
-        <div class="brand-mark">C</div>
-        <div>
-            <h1>CancerInsight</h1>
-            <span>Clinical Intelligence</span>
-        </div>
-    </div>
-
-    <div class="header-actions">
-        <div class="doctor-profile">
-            <div class="doctor-avatar">
-                <?= h(strtoupper(substr($oncologist['first_name'], 0, 1))) ?>
-            </div>
-            <div class="doctor-info">
-                <strong>Dr. <?= h($fullName) ?></strong>
-                <span><?= h($oncologist['speciality'] ?: 'Oncologist') ?></span>
-            </div>
-        </div>
-        <a class="logout-link" href="../logout.php">Log out</a>
-    </div>
-</header>
-
-<main class="clinical-dashboard">
+<?php
+$pageTitle  = 'Patients';
+$activePage = 'patients';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
 
     <section class="welcome-section">
         <div>
@@ -152,14 +121,6 @@ $totalPatients = count($patients);
             <strong><?= number_format($totalPatients) ?></strong>
         </div>
     </section>
-
-    <nav class="ci-nav" aria-label="Clinical workspace navigation">
-        <a href="oncologist-dashboard.php">Dashboard</a>
-        <a href="patients.php" aria-current="page">Patients</a>
-        <a href="oncologist-dashboard.php#tasks">My Tasks</a>
-        <a href="oncologist-dashboard.php#appointments">Appointments</a>
-        <a href="oncologist-dashboard.php#reports">Reports</a>
-    </nav>
 
     <section class="panel" id="patients">
         <div class="panel-heading">
@@ -228,7 +189,7 @@ $totalPatients = count($patients);
         <?php endif; ?>
     </section>
 
-</main>
+</div>
 
 <script>
 const searchInput = document.getElementById('patientSearch');
@@ -252,7 +213,4 @@ if (searchInput) {
     });
 }
 </script>
-
-</body>
-</html>
-
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

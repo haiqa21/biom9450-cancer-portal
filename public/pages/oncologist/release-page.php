@@ -1,7 +1,7 @@
 <?php
 session_start();
 
-require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../../includes/db.php';
 
 // Authentication
 if (
@@ -129,15 +129,13 @@ try {
 }
 ?>
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Release Clinical Report | CancerInsight</title>
-</head>
-<body>
-    <main class="page-container">
+<?php
+$pageTitle  = 'Release report';
+$activePage = 'patients';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
         <?php if (isset($released) && $released): ?>
             <h1>Report Released Successfully</h1>
 
@@ -227,6 +225,5 @@ try {
                 </a>
             </p>
         <?php endif; ?>
-    </main>
-</body>
-</html>
+</div>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

@@ -54,6 +54,18 @@
 /* Row headers are <th>, so keep the hover tint off them */
 .confusion-table tbody tr:hover th { background: transparent; }
 
+/* "Most common mix-ups" sits under the confusion table in the same card */
+.mixups-heading { margin: 20px 0 8px; }
+
+/* 33 cancer types: let the list scroll inside the card instead of making it very tall */
+.type-table { max-height: 640px; overflow-y: auto; }
+
+/* Small "few cases" marker next to counts too small to trust */
+.chip.few { font-size: 11px; padding: 1px 6px; margin-left: 4px; }
+
+/* Calibration and feedback summary stacked in the right-hand column */
+.stacked-cards { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
 /* Confusion matrix heatmap: darker = bigger share of the row (--pct is set by PHP) */
 .heatmap td.heat {
     background: color-mix(in srgb, #0B7FA8 calc(var(--pct) * 1%), #FFFFFF);
@@ -75,7 +87,7 @@
 .cv-block{
     padding: 6px 4px;
     border-radius: 4px;
-    font: size 0.75rem;
+    font-size: 0.75rem;
     text-align: right;
 }
 .cv-train-block { background: #dcebf2; color: #0F1B2A;}

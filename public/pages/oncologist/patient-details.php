@@ -1,6 +1,6 @@
 <?php
 session_start();
-require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../../includes/db.php';
 
 // Authentication
 if (!isset($_SESSION['user_id'], $_SESSION['role']) || $_SESSION['role'] !== 'oncologist') {
@@ -191,6 +191,16 @@ try {
             WHERE p.patient_id = ? ORDER BY p.created_at DESC, pr.prediction_probability DESC");
         $stmt->execute([$patient_id]);
         $aiPredictions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // One row per prediction for the feedback list, with my rating if I've given one
+        // (oncologist/prediction-feedback.php; the research team sees this feedback)
+        $stmt = $pdo->prepare("SELECT p.prediction_id, p.model_used, p.created_at, f.feedback_rating
+            FROM predictions p
+            LEFT JOIN feedback f ON f.feedback_id = (SELECT MAX(f2.feedback_id) FROM feedback f2
+                                                    WHERE f2.prediction_id = p.prediction_id AND f2.user_id = ?)
+            WHERE p.patient_id = ? ORDER BY p.created_at DESC, p.prediction_id DESC");
+        $stmt->execute([$user_id, $patient_id]);
+        $myPredictionFeedback = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
 } catch (PDOException $e) {
@@ -199,22 +209,17 @@ try {
     exit('Unable to load patient details. Please try again later.');
 }
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Patient Details | CancerInsight</title>
-    <link rel="stylesheet" href="../styles/palette.css">
-    <link rel="stylesheet" href="../styles/app.css">
-    <link rel="stylesheet" href="../styles/dashboard.css">
-    <link rel="stylesheet" href="../styles/patient-details.css">
-</head>
-<body>
-<main class="patient-details-page">
+<?php
+$pageTitle  = 'Patient record';
+$activePage = 'patients';
+$pageStyles = ['oncologist.css'];
+require __DIR__ . '/../../../includes/header.php';
+?>
+<div class="onc">
     <a href="patients.php" class="back-link">&larr; Back to Patient Directory</a>
     <header class="patient-header">
         <div><p class="eyebrow">PATIENT RECORD</p><h1><?= h($patient['first_name'] . ' ' . $patient['last_name']) ?></h1><p>Patient ID: <?= h($patient['patient_id']) ?></p></div>
+        <a class="ci-button" href="report-editor.php?patient_id=<?= (int)$patient['patient_id'] ?>">Reports</a>
     </header>
 
     <section class="details-section">
@@ -260,7 +265,7 @@ try {
             <?php foreach ($samples as $sample): ?><article class="record-card"><h3>Sample: <?= h($sample['sample_code']) ?></h3><p>Date detected: <?= h(formatDate($sample['date_detected'])) ?></p>
                 <?php $sampleMutations = $mutationsBySample[$sample['sample_id']] ?? []; ?>
                 <?php if (!$sampleMutations): ?><p>No mutations recorded for this sample.</p><?php else: ?>
-                    <div class="table-wrapper"><table><thead><tr><th>Gene</th><th>Chromosome</th><th>Position</th><th>Mutation</th><th>Type</th><th>Clinical Significance</th><th>Allele Frequency</th></tr></thead><tbody>
+                    <div class="table-wrapper table-scroll"><table><thead><tr><th>Gene</th><th>Chromosome</th><th>Position</th><th>Mutation</th><th>Type</th><th>Clinical Significance</th><th>Allele Frequency</th></tr></thead><tbody>
                         <?php foreach ($sampleMutations as $mutation): ?><tr>
                             <td><?= h($mutation['gene_symbol']) ?></td><td><?= h($mutation['chromosome']) ?></td><td><?= h($mutation['genomic_position']) ?></td>
                             <td><?= h($mutation['original_allele'] ?? '-') ?> &rarr; <?= h($mutation['altered_allele'] ?? '-') ?></td><td><?= h($mutation['mutation_type']) ?></td>
@@ -309,11 +314,21 @@ try {
         <?php elseif (!$hasAssessment): ?><p>Record your independent clinical assessment before AI prediction results are displayed.</p>
         <?php elseif (!$aiPredictions): ?><p>No AI predictions have been generated for this patient yet.</p>
         <?php else: ?><p>AI-generated results are shown for review and are not a substitute for clinical judgement.</p>
-            <?php foreach ($aiPredictions as $prediction): ?><article class="record-card"><h3><?= h($prediction['cancer_name']) ?> (<?= h($prediction['cancer_code']) ?>)</h3><p><strong>Probability:</strong> <?= h(number_format((float)$prediction['prediction_probability'] * 100, 2)) ?>%</p><p><strong>Model:</strong> <?= h($prediction['model_used']) ?></p><p><strong>Generated:</strong> <?= h(formatDate($prediction['created_at'])) ?></p></article><?php endforeach; ?>
+            <div class="prediction-grid"><?php foreach ($aiPredictions as $prediction): ?><article class="record-card"><h3><?= h($prediction['cancer_name']) ?> (<?= h($prediction['cancer_code']) ?>)</h3><p><strong>Probability:</strong> <?= h(number_format((float)$prediction['prediction_probability'] * 100, 2)) ?>%</p><p><strong>Model:</strong> <?= h($prediction['model_used']) ?></p><p><strong>Generated:</strong> <?= h(formatDate($prediction['created_at'])) ?></p></article><?php endforeach; ?></div>
+
+            <!-- Feedback on each prediction (same form as the researchers'; they see doctors' feedback) -->
+            <h3>Your feedback on AI predictions</h3>
+            <p>Rate how useful each prediction was. Your feedback goes to the research team to help judge and improve the model.</p>
+            <div class="table-wrapper"><table><thead><tr><th>Model</th><th>Generated</th><th>Your rating</th><th></th></tr></thead><tbody>
+                <?php foreach ($myPredictionFeedback ?? [] as $row): ?><tr>
+                    <td><?= h($row['model_used']) ?></td>
+                    <td><?= h(formatDate($row['created_at'])) ?></td>
+                    <td><?= $row['feedback_rating'] !== null ? h($row['feedback_rating']) . ' / 5' : 'Not given' ?></td>
+                    <td><a href="prediction-feedback.php?id=<?= (int)$row['prediction_id'] ?>#feedback-form"><?= $row['feedback_rating'] !== null ? 'Edit feedback' : 'Give feedback' ?></a></td>
+                </tr><?php endforeach; ?>
+            </tbody></table></div>
         <?php endif; ?>
     </section>
     <p class="note">CancerInsight is a research and workflow prototype. Information shown is not a substitute for clinical judgement.</p>
-</main>
-</body>
-</html>
-
+</div>
+<?php require __DIR__ . '/../../../includes/footer.php'; ?>

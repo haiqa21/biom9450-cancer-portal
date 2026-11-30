@@ -32,6 +32,7 @@ CREATE TABLE patients (
     sex          ENUM('female', 'male', 'other', 'unknown') NOT NULL DEFAULT 'unknown',
     country      VARCHAR(100) NOT NULL,
     photo_path   VARCHAR(255) NULL,
+    ai_consent   TINYINT(1) NOT NULL DEFAULT 0,
     CONSTRAINT fk_patients_user
         FOREIGN KEY (user_id) REFERENCES users(user_id)
         ON DELETE SET NULL

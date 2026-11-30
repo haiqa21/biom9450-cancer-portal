@@ -7,7 +7,7 @@ $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $email = trim($_POST['email'] ?? '');
-    $password = $_POST['password_hash'] ?? '';
+    $password = $_POST['password'] ?? '';   // the form field is called "password"
     $role = $_POST['role'] ?? '';
 
     // Find the user based on their selected role
@@ -36,16 +36,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Check whether the user exists and their password is correct
     if ($user && password_verify($password, $user['password_hash'])) {
 
+        session_regenerate_id(true);   // new session id on sign-in, so an old one can't be reused
         $_SESSION['user_id'] = $user['user_id'];
-        $_SESSION['role'] = $user['role'];
+        // the account type they signed in as: 'patient', 'oncologist' or 'researcher'
+        // (the query above already checked a professional really is that type)
+        $_SESSION['role'] = $role;
 
         // Redirect based on their role
         if ($role === 'patient') {
             header('Location: patient-dashboard.php');
         } elseif ($role === 'oncologist') {
-            header('Location: oncologist-dashboard.php');
+            header('Location: oncologist/oncologist-dashboard.php');
         } else {
-            header('Location: researcher-dashboard.php');
+            header('Location: researcher/researcher-dashboard.php');
         }
         exit();
 

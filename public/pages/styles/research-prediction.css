@@ -236,3 +236,10 @@
 }
 .notice-warning { background: #FFF6E0; border-color: #C0601A; color: #4A2A0A; }
 .notice-info    { background: #EEF2F6; border-color: #5E6E7E; color: #2B3A4A; }
+/* Long text (reasoning, report) inside a stage card wraps instead of widening the card */
+.stage-text { white-space: normal; overflow-wrap: anywhere; max-height: 9.5em; overflow-y: auto; }
+
+/* Feedback grouped by role: from oncologists, then from researchers */
+.feedback-group { margin: 16px 0 8px; font-size: 14px; }
+/* Oncologist feedback page: the next most likely types under the model's call */
+.next-type { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px 4px 0; }

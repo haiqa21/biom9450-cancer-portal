@@ -14,7 +14,7 @@ if (
 $user_id = (int) $_SESSION['user_id'];
 
 // Connect to the existing CancerInsight database.
-require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../../includes/db.php';
 
 // Handle adding a new task.
 if (

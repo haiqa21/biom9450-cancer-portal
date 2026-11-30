@@ -1,0 +1,605 @@
+/* Oncologist pages (public/pages/oncologist/): dashboard, patients, patient record,
+ * register patient, report editor, release page.
+ *
+ * Every rule sits under .onc (the wrapper each page opens after includes/header.php),
+ * so these class names (.panel, .item, .tag, .note ...) can't leak into other pages.
+ * Colours and sizes come from palette.css and app.css, the same tokens the researcher
+ * and patient pages use. */
+
+.onc {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+/* app.css's display rules would otherwise beat the hidden attribute the search boxes set */
+.onc [hidden] { display: none !important; }
+
+.onc p { margin: 0; }
+.onc h1, .onc h2, .onc h3, .onc h4 { margin: 0; }
+.onc a { color: var(--primary); }
+.onc a:hover { color: var(--primary-hover); }
+
+.onc .eyebrow {
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--primary);
+}
+
+.onc .meta,
+.onc .note,
+.onc .ci-note {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.onc .note { line-height: 1.5; }
+
+/* ---------- page headers ---------- */
+
+/* dashboard: greeting + speciality */
+.onc .welcome,
+.onc .welcome-section,
+.onc .patient-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.onc .welcome h1,
+.onc .welcome-section h2,
+.onc .patient-header h1 {
+    font-size: 24px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.onc .welcome p,
+.onc .welcome-description,
+.onc .patient-header p:not(.eyebrow) {
+    margin-top: 4px;
+    color: var(--text-muted);
+}
+
+.onc .profile-pill,
+.onc .welcome-date {
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+
+.onc .profile-pill strong { color: var(--text-heading); font-weight: 600; }
+
+.onc .welcome-date { display: flex; flex-direction: column; align-items: flex-end; }
+.onc .welcome-date strong {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+/* page titles on the report editor and release page, which have no header block */
+.onc > h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.onc > h1 + p { margin-top: -12px; color: var(--text-muted); }
+.onc > h2 { font-size: 16px; }
+
+.onc .back-link {
+    align-self: flex-start;
+    font-size: 14px;
+    color: var(--text-muted);
+    text-decoration: none;
+}
+.onc .back-link:hover { color: var(--primary); }
+
+/* ---------- messages ---------- */
+
+.onc .flash,
+.onc .success-message,
+.onc .error-message,
+.onc .panel[role="alert"] {
+    padding: 12px 16px;
+    border-radius: 10px;
+    font-size: 14px;
+}
+
+.onc .flash,
+.onc .success-message {
+    background: var(--success-bg);
+    color: var(--success);
+}
+
+.onc .error-message,
+.onc .panel[role="alert"] {
+    background: var(--impact-high-bg);
+    border: 0;
+    color: var(--impact-high);
+}
+
+.onc .panel[role="alert"] h3 { color: var(--impact-high); margin-bottom: 4px; }
+.onc .panel[role="alert"] ul { margin: 0; padding-left: 20px; }
+
+/* ---------- dashboard tiles ---------- */
+
+.onc .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 14px;
+}
+
+.onc .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.onc .metric label { order: 2; font-size: 13px; color: var(--text-muted); }
+.onc .metric strong {
+    order: 1;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--text-heading);
+    font-variant-numeric: tabular-nums;
+}
+.onc .metric small { order: 3; font-size: 12.5px; color: var(--text-muted); }
+
+/* in-page jump links (dashboard) */
+.onc .nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.onc .nav a {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-body);
+    text-decoration: none;
+}
+
+.onc .nav a:hover { border-color: var(--primary); color: var(--primary); }
+
+/* two columns on wide screens: patients + tasks | appointments, reports, activity */
+.onc .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.onc .layout > div {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+/* ---------- panels (cards) ---------- */
+
+.onc .panel,
+.onc .details-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    min-width: 0;
+    scroll-margin-top: 16px;
+}
+
+.onc .panel-head,
+.onc .panel-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.onc .panel-head h2,
+.onc .panel-heading h3,
+.onc .details-section h2 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.onc .panel-head p,
+.onc .panel-heading p {
+    margin-top: 2px;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.onc .details-section > p { color: var(--text-body); }
+.onc .details-section > h3 { margin-top: 6px; }
+
+/* count badges in panel headers */
+.onc .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    background: var(--success-bg);
+    color: var(--success);
+}
+
+.onc .panel-head > .tag { background: var(--primary-soft); color: var(--primary); }
+.onc .tag.warn,
+.onc .panel-head > .tag.warn { background: var(--warning-bg); color: var(--warning); }
+
+.onc .empty,
+.onc .ci-empty {
+    padding: 18px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.onc .ci-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.onc .ci-empty h3 { color: var(--text-heading); }
+
+/* ---------- lists of patients, tasks, appointments, reports ---------- */
+
+.onc .patient-list,
+.onc .item-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.onc .patient-list { max-height: 420px; overflow-y: auto; }
+
+.onc .patient-row,
+.onc .item,
+.onc .activity {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 0;
+    border-top: 1px solid var(--grid);
+}
+
+.onc .patient-row:first-child,
+.onc .item:first-child,
+.onc .panel-head + .activity { border-top: 0; padding-top: 0; }
+
+.onc .patient-row { align-items: center; }
+.onc .patient-row[hidden] { display: none; }
+
+.onc .patient-row > a {
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.onc .patient-name,
+.onc .item-title {
+    font-weight: 600;
+    color: var(--text-heading);
+}
+
+.onc .item > div:first-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.onc .item p { font-size: 14px; overflow-wrap: anywhere; }
+.onc .item > .tag { text-transform: capitalize; }
+
+.onc .item-list-spaced { padding-top: 14px; border-top: 1px solid var(--border); }
+
+.onc .activity { flex-direction: column; gap: 2px; padding: 10px 0; }
+.onc .panel:has(> .activity) { gap: 0; }
+.onc .panel:has(> .activity) > .panel-head { margin-bottom: 12px; }
+.onc .activity strong { text-transform: capitalize; color: var(--text-heading); font-weight: 600; }
+
+.onc .task-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+/* profile panel */
+.onc .footer-profile {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 14px 20px;
+}
+
+.onc .footer-profile div,
+.onc .details-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.onc .footer-profile span,
+.onc .details-grid span {
+    font-size: 12.5px;
+    color: var(--text-muted);
+}
+
+.onc .footer-profile strong,
+.onc .details-grid strong {
+    font-weight: 500;
+    color: var(--text-heading);
+    overflow-wrap: anywhere;
+}
+
+/* ---------- forms ---------- */
+
+.onc form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+/* dashboard forms: label wraps its input */
+.onc form > label,
+.onc .form-row > label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.onc .form-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+}
+
+/* patient record and report editor: <div><label/><input/></div> */
+.onc form > div:not(.form-row) {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.onc form > div > label,
+.onc .ci-form-row > label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.onc input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]),
+.onc select,
+.onc textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-heading);
+    font: inherit;
+    font-size: 14px;
+}
+
+.onc input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]),
+.onc select { height: 38px; padding-block: 0; }
+
+.onc textarea { resize: vertical; line-height: 1.5; }
+
+.onc input:focus,
+.onc select:focus,
+.onc textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(14, 110, 140, 0.15);
+}
+
+.onc .search { max-width: 100%; }
+.onc .ci-search input { max-width: 360px; }
+
+/* register patient: two columns of fields, section headings across both */
+.onc .ci-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+}
+
+.onc .ci-form > .panel-heading,
+.onc .ci-form > .ci-note,
+.onc .ci-form > button { grid-column: 1 / -1; }
+.onc .ci-form > button { justify-self: start; }
+
+.onc .ci-form > .panel-heading { padding-top: 16px; border-top: 1px solid var(--border); }
+.onc .ci-form > .panel-heading:first-of-type { padding-top: 0; border-top: 0; }
+
+.onc .ci-form-row { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.onc .ci-form-row:has(textarea) { grid-column: 1 / -1; }
+
+.onc .ci-note {
+    padding: 10px 14px;
+    border-left: 3px solid var(--warning);
+    background: var(--warning-bg);
+    border-radius: 0 8px 8px 0;
+    color: var(--text-body);
+}
+
+/* ---------- buttons ---------- */
+
+.onc .btn,
+.onc .ci-button,
+.onc form button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 16px;
+    border-radius: 8px;
+    border: 1px solid var(--primary);
+    background: var(--primary);
+    color: var(--text-on-primary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    align-self: flex-start;
+}
+
+.onc .btn:hover,
+.onc .ci-button:hover,
+.onc form button:hover {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+    color: var(--text-on-primary);
+}
+
+/* quieter buttons: Complete / Undo / Edit draft */
+.onc .btn.secondary,
+.onc .ci-button-quiet {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text-heading);
+}
+
+.onc .btn.secondary:hover,
+.onc .ci-button-quiet:hover {
+    background: var(--surface-alt);
+    border-color: var(--border);
+    color: var(--text-heading);
+}
+
+/* destructive: Delete / Cancel appointment */
+.onc .btn.danger {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--impact-high);
+}
+
+.onc .btn.danger:hover {
+    background: var(--impact-high-bg);
+    border-color: transparent;
+    color: var(--impact-high);
+}
+
+.onc .item .btn,
+.onc .task-actions .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+
+/* ---------- tables ---------- */
+
+.onc .ci-table-wrap,
+.onc .table-wrapper {
+    overflow-x: auto;
+    border: 1px solid var(--grid);
+    border-radius: 10px;
+}
+
+.onc .table-scroll { max-height: 440px; overflow-y: auto; }
+.onc .table-scroll thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+
+.onc .ci-table tbody tr[hidden] { display: none; }
+.onc .ci-table td:first-child { font-family: var(--font-mono); font-size: 13px; color: var(--text-muted); }
+.onc .ci-table td:nth-child(2) { font-weight: 500; color: var(--text-heading); }
+
+/* ---------- patient record and report editor ---------- */
+
+.onc .details-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 14px 20px;
+}
+
+.onc .details-grid p { font-size: 12.5px; color: var(--text-muted); }
+
+.onc .record-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--grid);
+    border-radius: 10px;
+    background: var(--background);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.onc .record-card h3 { font-size: 15px; }
+.onc .record-card h4 {
+    margin-top: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.onc .record-card strong { color: var(--text-heading); font-weight: 600; }
+.onc .record-card .details-grid { margin-top: 4px; }
+
+.onc .record-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border-left: 3px solid var(--primary);
+    background: var(--surface);
+    border-radius: 0 8px 8px 0;
+    font-size: 14px;
+}
+
+.onc .record-item span {
+    align-self: flex-start;
+    margin-top: 4px;
+    padding: 1px 8px;
+    border-radius: 6px;
+    background: var(--surface-alt);
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* AI predictions: one small card per cancer type */
+.onc .prediction-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 10px;
+}
+
+.onc .prediction-grid .record-card { gap: 2px; padding: 12px 14px; font-size: 13px; }
+.onc .prediction-grid .record-card h3,
+.onc .prediction-grid .record-card p:first-child { font-size: 14px; margin-bottom: 4px; }
+
+/* release page: the report text being released */
+.onc > .record-card { background: var(--surface); white-space: normal; line-height: 1.6; }
+
+/* ---------- narrow screens ---------- */
+
+@media (max-width: 900px) {
+    .onc .layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+    .onc .ci-form { grid-template-columns: minmax(0, 1fr); }
+    .onc .welcome-date { align-items: flex-start; }
+    .onc .patient-row,
+    .onc .item { flex-direction: column; align-items: stretch; }
+    .onc .task-actions { flex-wrap: wrap; }
+}
