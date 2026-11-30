@@ -365,16 +365,23 @@ check('every cancer_types code is in CANCER_GROUPS (so every type gets a colour)
 });
 
 check('every prediction has one probability per cancer type, adding up to 1', function () use ($count) {
-    same(0, $count('SELECT COUNT(*) FROM (SELECT prediction_id FROM prediction_results GROUP BY prediction_id
-                                            HAVING COUNT(*) <> (SELECT COUNT(*) FROM cancer_types)) bad'), 'predictions with the wrong number of results');
+    // the logistic-regression model (ml/model.json) predicts 6 cancer groups; the other models all 33 types
+    same(0, $count("SELECT COUNT(*) FROM (SELECT pr.prediction_id FROM prediction_results pr
+                                            JOIN predictions p ON p.prediction_id = pr.prediction_id
+                                            GROUP BY pr.prediction_id, p.model_used
+                                            HAVING COUNT(*) <> CASE WHEN p.model_used = 'logreg-mutations-v1' THEN 6
+                                                                    ELSE (SELECT COUNT(*) FROM cancer_types) END) bad"), 'predictions with the wrong number of results');
     same(0, $count('SELECT COUNT(*) FROM (SELECT prediction_id FROM prediction_results GROUP BY prediction_id
                                             HAVING ABS(SUM(prediction_probability) - 1) > 0.01) bad'), 'predictions whose probabilities do not add up to 1');
     same(0, $count('SELECT COUNT(*) FROM prediction_results WHERE prediction_probability < 0 OR prediction_probability > 1'), 'probabilities outside 0-1');
 });
 
-check('prediction_sql() returns exactly one row per prediction', function () use ($count) {
-    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv'), 'rows');
-    same($count('SELECT COUNT(*) FROM predictions'), $count('SELECT COUNT(DISTINCT prediction_id) FROM (' . prediction_sql() . ') pv'), 'distinct prediction ids');
+check('prediction_sql() returns exactly one row per prediction', function () use ($count, $pdo) {
+    // patients who said no to research or to AI processing are left out on purpose
+    $hidden = array_unique(array_merge(hidden_patient_ids($pdo), denied_patient_ids($pdo, 'ai_processing')));
+    $visible = 'SELECT COUNT(*) FROM predictions' . ($hidden ? ' WHERE patient_id NOT IN (' . implode(',', array_map('intval', $hidden)) . ')' : '');
+    same($count($visible), $count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv'), 'rows');
+    same($count($visible), $count('SELECT COUNT(DISTINCT prediction_id) FROM (' . prediction_sql() . ') pv'), 'distinct prediction ids');
 });
 
 check('prediction_sql(): the call is the highest probability, and "correct" matches the latest diagnosis', function () use ($pdo, $count) {
@@ -638,12 +645,12 @@ check('dashboard: organ-group accuracy matches the latest model', function () us
 check('dashboard: gene chart counts are real patient counts', function () use ($charts, $pdo) {
     $data = $charts['researcher/researcher-dashboard.php']['chart-genes'];
     ok(isset($data['group_patients']) && count($data['group_patients']) === 8, 'group_patients missing');
-    same($pdo->query('SELECT COUNT(DISTINCT patient_id) FROM patient_diagnoses')->fetchColumn() + 0,
-         array_sum($data['group_patients']), 'patients across groups');
+    same($pdo->query('SELECT COUNT(DISTINCT patient_id) FROM patient_diagnoses' . visible_patients_sql($pdo, 'patient_id', ' WHERE '))->fetchColumn() + 0,
+         array_sum($data['group_patients']), 'patients across groups (research opt-outs left out)');
     foreach ($data['genes'] as $gene => $byGroup) {
         $stmt = $pdo->prepare('SELECT COUNT(DISTINCT s.patient_id) FROM genes g JOIN mutations m ON m.gene_id = g.gene_id
                                JOIN patient_mutations pm ON pm.mutation_id = m.mutation_id JOIN samples s ON s.sample_id = pm.sample_id
-                               WHERE g.gene_symbol = ?');
+                               WHERE g.gene_symbol = ?' . visible_patients_sql($pdo, 's.patient_id'));
         $stmt->execute([$gene]);
         same((int)$stmt->fetchColumn(), array_sum($byGroup), "patients with a $gene mutation");
         foreach ($byGroup as $group => $n) {
@@ -656,7 +663,7 @@ check('doctors page: one entry per oncologist, with counts matching the database
     $docs = $charts['researcher/research-doctors.php']['chart-doctor-accuracy']['doctors'];
     same($count("SELECT COUNT(*) FROM professionals WHERE professional_type = 'oncologist'"), count($docs), 'doctors');
     foreach ($docs as $d) {
-        same($count('SELECT COUNT(*) FROM predictions WHERE user_id = ? AND model_used = ?', [$d['id'], $charts['researcher/research-doctors.php']['chart-doctor-accuracy']['model']]),
+        same($count('SELECT COUNT(*) FROM (' . prediction_sql() . ') pv WHERE pv.doctor_id = ? AND pv.model_used = ?', [$d['id'], $charts['researcher/research-doctors.php']['chart-doctor-accuracy']['model']]),
              $d['n'], "predictions for {$d['name']}");
         ok($d['model_pct'] === null || ($d['model_pct'] >= 0 && $d['model_pct'] <= 100), "{$d['name']}: accuracy out of range");
     }
@@ -696,13 +703,16 @@ check('patient record: journey and impact chart match the database', function ()
 
 check('prediction page: probabilities cover every type, add to 100% and are highest first', function () use ($charts, $ids, $pdo) {
     $data = $charts["researcher/research-prediction.php?id={$ids['prediction']}"]['chart-probabilities'];
-    same(33, count($data['cancer_types']), 'types');
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM prediction_results WHERE prediction_id = ?');   // 33, or 6 for the logistic-regression model
+    $stmt->execute([$ids['prediction']]);
+    $typeCount = (int)$stmt->fetchColumn();
+    same($typeCount, count($data['cancer_types']), 'types');
     near(100.0, array_sum($data['probabilities']), 1.0, 'total probability (%)');
     $values = array_map(fn($c) => $data['probabilities'][$c], $data['cancer_types']);
     $sorted = $values;
     rsort($sorted);
     same($sorted, $values, 'order');
-    same(33, count($data['meta']), 'names and groups for every type');
+    same((int)$pdo->query('SELECT COUNT(*) FROM cancer_types')->fetchColumn(), count($data['meta']), 'names and groups for every type');
     $stmt = $pdo->prepare('SELECT ct.cancer_name FROM (' . prediction_sql() . ' WHERE p.prediction_id = ?) pv JOIN cancer_types ct ON ct.cancer_type_id = pv.top_type_id');
     $stmt->execute([$ids['prediction']]);
     same($stmt->fetchColumn(), $data['cancer_types'][0], 'model call');

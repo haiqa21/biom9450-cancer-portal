@@ -6,6 +6,50 @@
 /* 3. softmax: turn the scores into probabilities that add up to 1*/
 
 
+// The model's six classes and the TCGA codes each was trained on (ml/train_mutations.py:
+// colon and rectum were merged into Colorectal because their mutation profiles are so similar).
+const MODEL_CLASS_CODES = [
+    'Breast'     => ['BRCA'],
+    'Colorectal' => ['COAD', 'READ'],
+    'Melanoma'   => ['SKCM'],
+    'Glioma'     => ['LGG'],
+    'Thyroid'    => ['THCA'],
+    'Kidney'     => ['KIRC'],
+];
+
+// cancer_type_id to save each model class under. The 6-type seed data names its cancer types
+// after the classes ('Breast'); the 33-type TCGA data uses codes ('BRCA'), so there a class is
+// saved under its first code. Colorectal is saved as COAD: the model cannot tell colon from
+// rectum, so a rectal cancer shows up as the same colon/rectum mix-up the other models make.
+// Returns null if a class matches neither, so nothing is saved under the wrong type.
+function model_class_type_ids(PDO $pdo): ?array
+{
+    $byName = $pdo->query('SELECT cancer_name, cancer_type_id FROM cancer_types')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $ids = [];
+    foreach (MODEL_CLASS_CODES as $class => $codes) {
+        if (isset($byName[$class])) {
+            $ids[$class] = (int)$byName[$class];
+        } elseif (isset($byName[$codes[0]])) {
+            $ids[$class] = (int)$byName[$codes[0]];
+        } else {
+            return null;
+        }
+    }
+    return $ids;
+}
+
+// The model class a stored cancer type belongs to ('Colorectal' for 'Colorectal', 'COAD' or 'READ'),
+// or null if the model doesn't cover it. Used to find the gene weights behind a saved call.
+function model_class_for(string $cancerName): ?string
+{
+    foreach (MODEL_CLASS_CODES as $class => $codes) {
+        if ($cancerName === $class || in_array($cancerName, $codes, true)) {
+            return $class;
+        }
+    }
+    return null;
+}
+
 // Loads model.json once. Returns the model as array, or null if it is missing or broken.
 
 function load_model(): ?array

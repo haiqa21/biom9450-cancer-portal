@@ -60,8 +60,11 @@ VALUES (?,?,?)');
 
         // cancer name is id example: 'Giloma' => 4
 
-        $typeIds = $pdo->query('SELECT cancer_name, cancer_type_id FROM cancer_types')
-        ->fetchAll(PDO::FETCH_KEY_PAIR);
+        // model class => cancer_type_id, for either data set (see model_class_type_ids())
+        $typeIds = model_class_type_ids($pdo);
+        if ($typeIds === null) {
+            throw new RuntimeException('The model\'s cancer types are not in cancer_types');
+        }
 
         $stmt = $pdo->prepare(
             'INSERT INTO prediction_results (prediction_id,cancer_type_id,prediction_probability)VALUES(?,?,?)'

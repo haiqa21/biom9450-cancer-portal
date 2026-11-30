@@ -293,7 +293,10 @@ a:hover { color: var(--primary-hover); }
 .dot-kidney     { background: var(--cancer-kidney); }
 
 /* tables */
-.table-wrap { overflow-x: auto; }
+/* relative: the .visually-hidden labels inside tables are absolutely positioned; without a
+   positioned box here they escape the scroll area and make the whole page scroll sideways
+   on phones. */
+.table-wrap { position: relative; overflow-x: auto; }
 
 table {
     width: 100%;

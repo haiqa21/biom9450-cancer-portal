@@ -116,7 +116,35 @@ try {
     $stmt->execute([$patient_id]);
     $assessments = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    // AI predictions follow the same rule as the patient record: shown only when the
+    // patient's latest AI-processing consent is 'granted' AND this doctor has recorded
+    // their own assessment first (so the model cannot anchor the doctor's judgement).
+    $stmt = $pdo->prepare("
+        SELECT consent_status
+        FROM patient_consents
+        WHERE patient_id = ?
+          AND consent_type = 'ai_processing'
+        ORDER BY consent_id DESC
+        LIMIT 1
+    ");
+    $stmt->execute([$patient_id]);
+    $aiConsentGranted = $stmt->fetchColumn() === 'granted';
+
+    $stmt = $pdo->prepare("
+        SELECT 1
+        FROM clinician_assessments
+        WHERE patient_id = ?
+          AND user_id = ?
+        LIMIT 1
+    ");
+    $stmt->execute([$patient_id, $user_id]);
+    $hasOwnAssessment = (bool) $stmt->fetchColumn();
+
+    $canSeePredictions = $aiConsentGranted && $hasOwnAssessment;
+    $predictions = [];
+
     // Retrieve AI prediction results.
+    if ($canSeePredictions) {
     $stmt = $pdo->prepare("
         SELECT
             p.prediction_id,
@@ -136,6 +164,7 @@ try {
     ");
     $stmt->execute([$patient_id]);
     $predictions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 
     // Handle report draft creation and editing.
     if (
@@ -198,6 +227,11 @@ try {
             if (!$check->fetchColumn()) {
                 $reportError = 'Invalid clinical assessment selected.';
             }
+        }
+
+        // A prediction can only be linked when the doctor is allowed to see it.
+        if (!$reportError && $selected_prediction && !$canSeePredictions) {
+            $reportError = 'AI predictions cannot be linked for this patient yet.';
         }
 
         // Verify selected prediction belongs to this patient.
@@ -428,7 +462,15 @@ require __DIR__ . '/../../../includes/header.php';
 
         <h2>Available AI Predictions</h2>
 
-        <?php if (empty($predictions)): ?>
+        <?php if (!$aiConsentGranted): ?>
+
+            <p>AI predictions are unavailable because the patient's latest AI-processing consent is not marked as granted.</p>
+
+        <?php elseif (!$hasOwnAssessment): ?>
+
+            <p>Record your own clinical assessment on the patient record first; AI predictions are shown after that.</p>
+
+        <?php elseif (empty($predictions)): ?>
 
             <p>No AI predictions are currently available.</p>
 

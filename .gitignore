@@ -17,3 +17,9 @@ database/generated/
 # Personal editor settings and database-client scratch files
 .vscode/
 *.session.sql
+
+# Submission draft (built for marking; not part of the repository)
+*.zip
+HOW-TO-RUN.md
+database/demo_setup.sql
+ml/data/

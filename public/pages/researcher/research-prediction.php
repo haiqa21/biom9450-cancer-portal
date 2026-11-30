@@ -38,6 +38,7 @@ const TOP_PROBABILITIES = 5;                   // rows shown before "other types
 const MUTATIONS_SHOWN   = 15;
 
 $types = cancer_types($pdo);
+$typeOf = fn($id) => $id === null ? null : ($types[(int)$id] ?? null);   // defined early: the weights block below uses it
 
 // ---------------------------------------------------------------------------
 // Which prediction?
@@ -123,7 +124,8 @@ $geneWeights = [];
 if ($prediction['model_used'] === 'logreg-mutations-v1' && is_readable(__DIR__ . '/../../../includes/predictor.php')) {
     require_once __DIR__ . '/../../../includes/predictor.php';
     $model = load_model();
-    $topCode = $typeOf($prediction['top_type_id'])['code'] ?? null;
+    // the model class behind the saved call ('COAD' in the 33-type data is the model's 'Colorectal')
+    $topCode = model_class_for((string)($typeOf($prediction['top_type_id'])['code'] ?? ''));
     if ($model !== null && $topCode !== null && isset($model['weights'][$topCode])) {
         $threshold = (float)($model['confidence_threshold'] ?? 0.6);
         // the patient's genes that this prediction used
@@ -207,7 +209,6 @@ $nextId = $stmt->fetchColumn();
 
 audit($pdo, $me, 'view_prediction', 'predictions', $predictionId);
 
-$typeOf = fn($id) => $id === null ? null : ($types[(int)$id] ?? null);
 
 require __DIR__ . '/../../../includes/header.php';
 ?>
